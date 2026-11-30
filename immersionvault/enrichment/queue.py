@@ -1,0 +1,105 @@
+"""Enrichment orchestration. Qt-free so it can be unit-tested; see worker.py for threading."""
+from __future__ import annotations
+
+import sqlite3
+from datetime import date
+from enum import Enum
+from pathlib import Path
+
+from immersionvault.config import Settings
+from immersionvault.db import repo
+from immersionvault.enrichment import gemini, tts
+from immersionvault.languages import LANGUAGE_NAMES, region_from_label, voice_for
+
+MAX_INVALID_ATTEMPTS = 2
+BASE_DELAY_SECONDS = 60
+MAX_DELAY_SECONDS = 30 * 60
+
+
+class Outcome(Enum):
+    DONE = "done"
+    RETRY_LATER = "retry_later"
+    FAILED = "failed"
+    NEEDS_KEY = "needs_key"
+
+
+def next_delay_seconds(attempt: int) -> int:
+    return min(BASE_DELAY_SECONDS * (2 ** attempt), MAX_DELAY_SECONDS)
+
+
+def auto_tags_for(result: gemini.Enrichment) -> list[str]:
+    tags: list[str] = []
+    if result.part_of_speech.strip():
+        tags.append(result.part_of_speech.strip().lower())
+    if result.register and result.register != "neutral":
+        tags.append(result.register)
+    if result.region:
+        tags.append(result.region)
+    return tags
+
+
+def _enrich_text(conn, entry: repo.Entry, settings: Settings, enrich_fn, today: date) -> Outcome | None:
+    """Returns an Outcome to stop with, or None when text enrichment succeeded."""
+    last_error: Exception | None = None
+    for _ in range(MAX_INVALID_ATTEMPTS):
+        try:
+            result = enrich_fn(
+                entry.term, entry.context_sentence,
+                api_key=settings.gemini_api_key, model=settings.gemini_model,
+                language_name=LANGUAGE_NAMES.get(entry.language, entry.language),
+            )
+        except gemini.AuthError:
+            return Outcome.NEEDS_KEY
+        except (gemini.RateLimited, gemini.NetworkError):
+            return Outcome.RETRY_LATER
+        except gemini.InvalidResponse as exc:
+            last_error = exc
+            continue
+        repo.apply_enrichment(
+            conn, entry.id,
+            meaning_pt=result.meaning_pt, grammar_notes=result.grammar_notes,
+            examples=result.examples, auto_tags=auto_tags_for(result),
+            voice_region_if_unset=region_from_label(entry.language, result.region),
+            today=today,
+        )
+        return None
+    repo.mark_failed(conn, entry.id, f"Gemini returned an invalid response: {last_error}")
+    return Outcome.FAILED
+
+
+def fill_missing_audio(conn: sqlite3.Connection, entry_id: int, settings: Settings,
+                       audio_dir: Path, *, synth_fn=tts.synthesize) -> int:
+    entry = repo.get_entry(conn, entry_id)
+    if entry is None:
+        return 0
+    voice = voice_for(entry.language, entry.voice_region or settings.default_voice_region,
+                      settings.default_voice_gender)
+    existing = {(a.kind, a.ref_id, a.speed) for a in repo.get_audio(conn, entry_id)}
+    failures = 0
+    for target in tts.audio_targets(entry):
+        for speed in ("normal", "slow"):
+            if (target.kind, target.ref_id, speed) in existing:
+                continue
+            try:
+                path = synth_fn(target.text, voice, speed, audio_dir)
+            except tts.TtsError:
+                failures += 1
+                continue
+            repo.add_audio(conn, entry_id, target.kind, target.ref_id, speed, Path(path).name)
+    return failures
+
+
+def process_entry(conn: sqlite3.Connection, entry_id: int, settings: Settings, audio_dir: Path,
+                  *, enrich_fn=gemini.enrich, synth_fn=tts.synthesize,
+                  today: date | None = None) -> Outcome:
+    entry = repo.get_entry(conn, entry_id)
+    if entry is None:
+        return Outcome.DONE
+    if entry.status == "failed":
+        return Outcome.FAILED
+    if entry.status == "pending":
+        stop = _enrich_text(conn, entry, settings, enrich_fn, today or date.today())
+        if stop is not None:
+            return stop
+    failures = fill_missing_audio(conn, entry_id, settings, audio_dir, synth_fn=synth_fn)
+    return Outcome.RETRY_LATER if failures else Outcome.DONE
