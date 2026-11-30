@@ -11,11 +11,14 @@ New-Item -ItemType Directory -Force $work | Out-Null
 $env:PYTHONPATH = $root
 & $py packaging\make_icon.py (Join-Path $work "ImmersionVault.ico")
 if ($LASTEXITCODE -ne 0) { throw "icon generation failed" }
+& $py packaging\make_version_file.py (Join-Path $work "version.txt")
+if ($LASTEXITCODE -ne 0) { throw "version file generation failed" }
 
 & $py -m PyInstaller `
     --noconfirm --clean --onefile --noconsole `
     --name ImmersionVault `
     --icon (Join-Path $work "ImmersionVault.ico") `
+    --version-file (Join-Path $work "version.txt") `
     --paths $root `
     --workpath (Join-Path $work "build") `
     --specpath $work `
@@ -26,4 +29,6 @@ if ($LASTEXITCODE -ne 0) { throw "icon generation failed" }
 if ($LASTEXITCODE -ne 0) { throw "PyInstaller failed" }
 
 $exe = Join-Path $root "dist\ImmersionVault.exe"
-"{0}  ({1:N0} MB)" -f $exe, ((Get-Item $exe).Length / 1MB)
+$hash = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLower()
+"$hash  ImmersionVault.exe" | Set-Content -Encoding ascii (Join-Path $root "dist\ImmersionVault.exe.sha256")
+"{0}  ({1:N0} MB)  sha256 {2}" -f $exe, ((Get-Item $exe).Length / 1MB), $hash

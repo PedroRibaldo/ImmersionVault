@@ -5,6 +5,10 @@ import json
 from dataclasses import asdict, dataclass, field, fields, replace
 from pathlib import Path
 
+from immersionvault import secrets_store
+
+PROTECTED_KEY_FIELD = "gemini_api_key_protected"
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -42,6 +46,30 @@ def _upgrade(raw: dict) -> dict:
     return raw
 
 
+def _decode_key(raw: dict) -> tuple[dict, bool]:
+    """Decrypt the stored key. Returns (raw with plaintext key, file needs rewriting)."""
+    raw = dict(raw)
+    token = raw.pop(PROTECTED_KEY_FIELD, None)
+    has_plaintext = bool(raw.get("gemini_api_key"))
+    if isinstance(token, str) and token:
+        try:
+            raw["gemini_api_key"] = secrets_store.unprotect(token)
+        except secrets_store.SecretError:
+            raw["gemini_api_key"] = ""  # e.g. settings.json copied from another PC
+    return raw, has_plaintext
+
+
+def _to_json(settings: Settings) -> dict:
+    data = asdict(settings)
+    key = data.pop("gemini_api_key")
+    if key:
+        try:
+            data[PROTECTED_KEY_FIELD] = secrets_store.protect(key)
+        except secrets_store.SecretError:
+            data["gemini_api_key"] = key
+    return data
+
+
 def load_settings(path: Path) -> Settings:
     if not path.exists():
         return Settings()
@@ -51,13 +79,19 @@ def load_settings(path: Path) -> Settings:
         return Settings()
     if not isinstance(raw, dict):
         return Settings()
-    raw = _upgrade(raw)
+    raw, needs_rewrite = _decode_key(_upgrade(raw))
     known = {f.name for f in fields(Settings)}
-    return Settings(**{k: v for k, v in raw.items() if k in known})
+    settings = Settings(**{k: v for k, v in raw.items() if k in known})
+    if needs_rewrite:
+        try:
+            save_settings(path, settings)  # encrypt a key that was stored in plaintext
+        except OSError:
+            pass
+    return settings
 
 
 def save_settings(path: Path, settings: Settings) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(asdict(settings), indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.write_text(json.dumps(_to_json(settings), indent=2, ensure_ascii=False), encoding="utf-8")
     tmp.replace(path)

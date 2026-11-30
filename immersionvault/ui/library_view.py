@@ -8,8 +8,8 @@ from typing import Callable
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
-    QAbstractItemView, QComboBox, QHBoxLayout, QHeaderView, QLineEdit, QPushButton,
-    QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QHeaderView, QLineEdit, QPushButton,
+    QStackedWidget, QTableWidget, QTableWidgetItem, QToolButton, QVBoxLayout, QWidget,
 )
 
 from immersionvault.db import repo
@@ -26,7 +26,7 @@ ROW_HEIGHT = 40
 
 def box_text(row: repo.LibraryRow) -> str:
     if row.box is None:
-        return "—"
+        return "-"
     if row.mastered:
         return "★ Mastered"
     return BOX_LABELS[row.box]
@@ -52,7 +52,7 @@ def added_text(created_at: str) -> str:
 class LibraryView(QWidget):
     def __init__(self, conn: sqlite3.Connection, on_open_card: Callable[[int], None],
                  on_retry: Callable[[int], None], *, language: str,
-                 on_export: Callable[[], None]):
+                 on_export: Callable[[], None], on_open_settings: Callable[[], None]):
         super().__init__()
         self._conn = conn
         self._language = language
@@ -136,11 +136,28 @@ class LibraryView(QWidget):
         bottom.addWidget(self.retry_button)
         bottom.addWidget(self.open_button)
 
+        self.key_banner = QFrame()
+        self.key_banner.setObjectName("banner")
+        banner_row = QHBoxLayout(self.key_banner)
+        banner_row.setContentsMargins(12, 8, 8, 8)
+        banner_row.addWidget(label("No Gemini API key yet. Words are saved and voiced, but meanings "
+                                   "and examples wait until you add a free key.", wrap=True), 1)
+        self.add_key_button = QPushButton("Add key")
+        self.add_key_button.clicked.connect(lambda: on_open_settings())
+        dismiss = QToolButton()
+        dismiss.setText("✕")
+        dismiss.setToolTip("Hide for now")
+        dismiss.clicked.connect(self.key_banner.hide)
+        banner_row.addWidget(self.add_key_button)
+        banner_row.addWidget(dismiss)
+        self.key_banner.setVisible(False)
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(*PAGE_MARGINS)
         layout.setSpacing(14)
         layout.addWidget(page_header("Library", "Every word you've captured. "
                                                 "Double-click a word to open and edit it."))
+        layout.addWidget(self.key_banner)
         layout.addLayout(filters)
         layout.addWidget(self._body, 1)
         layout.addLayout(bottom)
@@ -160,6 +177,9 @@ class LibraryView(QWidget):
     def set_language(self, language: str) -> None:
         self._language = language
         self.refresh()
+
+    def set_key_missing(self, missing: bool) -> None:
+        self.key_banner.setVisible(missing)
 
     def schedule_refresh(self) -> None:
         self._debounce.start()

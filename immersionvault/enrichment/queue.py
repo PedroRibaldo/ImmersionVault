@@ -65,7 +65,8 @@ def _enrich_text(conn, entry: repo.Entry, settings: Settings, enrich_fn, today: 
                 target=target, native=native_language,
             )
         except gemini.AuthError:
-            repo.note_pending_reason(conn, entry.id, "Waiting for a valid Gemini API key (see Settings).")
+            repo.note_pending_reason(conn, entry.id,
+                                     "Add a Gemini API key in Settings to get meanings.")
             return Outcome.NEEDS_KEY
         except (gemini.RateLimited, gemini.NetworkError, gemini.ModelUnavailable):
             index += 1

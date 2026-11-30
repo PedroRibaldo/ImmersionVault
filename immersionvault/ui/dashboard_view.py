@@ -35,7 +35,7 @@ class StatTile(QFrame):
     def __init__(self, caption: str):
         super().__init__()
         self.setObjectName("tile")
-        self.value = QLabel("—")
+        self.value = QLabel("-")
         self.value.setObjectName("tileValue")
         cap = QLabel(caption.upper())
         cap.setObjectName("tileCaption")
@@ -125,7 +125,7 @@ class DashboardView(QWidget):
         scheduled = sum(data.distribution.values())
         self.tile_mastered.set(str(data.mastered), f"of {scheduled} scheduled cards")
         correct, total = data.accuracy_counts
-        self.tile_accuracy.set("—" if data.accuracy_30d is None else f"{data.accuracy_30d}%",
+        self.tile_accuracy.set("-" if data.accuracy_30d is None else f"{data.accuracy_30d}%",
                                f"last 30 days · {correct}/{total}" if total else "no reviews yet")
         days = "day" if data.current_streak == 1 else "days"
         self.tile_streak.set(f"{data.current_streak} {days}", f"longest {data.longest_streak}")

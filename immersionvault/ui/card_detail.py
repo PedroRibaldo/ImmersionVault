@@ -119,7 +119,7 @@ class CardDetailDialog(QDialog):
         self.tags = QLineEdit(", ".join(t.name for t in entry.tags if t.kind == "manual"))
         self.tags.setPlaceholderText("Comma-separated, e.g. series, slang")
         form.addRow(form_label("My tags"), self.tags)
-        auto = ", ".join(t.name for t in entry.tags if t.kind == "auto") or "—"
+        auto = ", ".join(t.name for t in entry.tags if t.kind == "auto") or "-"
         auto_label = label(auto, "hint")
         auto_label.setContentsMargins(0, 8, 0, 0)
         form.addRow(form_label("Auto tags"), auto_label)

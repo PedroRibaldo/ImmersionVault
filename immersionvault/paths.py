@@ -1,14 +1,28 @@
-"""Where data lives: next to the exe when frozen, <project>/data in development."""
+"""Where data lives: %LOCALAPPDATA% (or next to the exe in portable mode); <project>/data in development."""
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
 
-def data_dir() -> Path:
-    if getattr(sys, "frozen", False):
-        return Path(sys.executable).resolve().parent
-    return Path(__file__).resolve().parent.parent / "data"
+APP_DIR_NAME = "ImmersionVault"
+PORTABLE_MARKER = "portable.txt"
+
+
+def data_dir(*, frozen: bool | None = None, executable: str | None = None,
+             local_appdata: str | None = None) -> Path:
+    """Development: <project>/data. Installed: %LOCALAPPDATA%/ImmersionVault, unless the exe
+    folder holds portable.txt or an existing vocab.db (portable mode)."""
+    if frozen is None:
+        frozen = bool(getattr(sys, "frozen", False))
+    if not frozen:
+        return Path(__file__).resolve().parent.parent / "data"
+    exe_dir = Path(executable or sys.executable).resolve().parent
+    if (exe_dir / PORTABLE_MARKER).exists() or (exe_dir / "vocab.db").exists():
+        return exe_dir
+    base = local_appdata or os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
+    return Path(base) / APP_DIR_NAME
 
 
 def db_path(base: Path) -> Path:

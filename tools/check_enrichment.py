@@ -53,9 +53,9 @@ def render_report(results: list[Result]) -> str:
             f"- **Meaning:** {enrichment.meaning}",
             f"- **Grammar:** {enrichment.grammar_notes}",
             f"- **POS / register / region:** {enrichment.part_of_speech} / "
-            f"{enrichment.register} / {enrichment.region or '—'}",
+            f"{enrichment.register} / {enrichment.region or '-'}",
         ]
-        lines += [f"- *{s}* — {t}" for s, t in enrichment.examples]
+        lines += [f"- *{s}* - {t}" for s, t in enrichment.examples]
         lines.append("")
     return "\n".join(lines)
 

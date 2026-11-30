@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
     QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
+from immersionvault import __version__
 from immersionvault.config import Settings
 from immersionvault.enrichment import gemini
 from immersionvault.languages import NATIVES, regions, target_name
@@ -37,7 +38,8 @@ def _section(title: str) -> tuple[QFrame, QFormLayout]:
 
 class SettingsView(QWidget):
     def __init__(self, settings: Settings, on_save: Callable[[Settings], str | None],
-                 data_dir: Path | None = None):
+                 data_dir: Path | None = None,
+                 on_run_setup: Callable[[], None] | None = None):
         super().__init__()
         self._on_save = on_save
         self._settings = settings
@@ -92,6 +94,11 @@ class SettingsView(QWidget):
         self.gender.addItem("Male", "male")
         form.addRow(form_label("Default accent"), self.region)
         form.addRow(form_label("Default voice"), self.gender)
+        if on_run_setup is not None:
+            rerun = QPushButton("Run setup again")
+            rerun.setToolTip("Languages, Gemini key, hotkey and voice, step by step")
+            rerun.clicked.connect(lambda: on_run_setup())
+            form.addRow(form_label(""), rerun)
 
         cards = [gemini_card, capture_card, voice_card]
 
@@ -108,7 +115,9 @@ class SettingsView(QWidget):
             folder_row.addWidget(folder, 1)
             folder_row.addWidget(open_folder)
             form.addRow(form_label("Folder"), with_help(
-                folder_row, "To back up, copy vocab.db and the audio folder from here."))
+                folder_row, "To back up, copy vocab.db and the audio folder from here. "
+                            "Portable mode: put an empty portable.txt next to "
+                            "ImmersionVault.exe to keep the data in that folder instead."))
             cards.append(data_card)
 
         # ---- footer ----
@@ -118,6 +127,9 @@ class SettingsView(QWidget):
         save.setMinimumWidth(140)
         save.clicked.connect(self._save)
         bottom = QHBoxLayout()
+        version = label(f"Version {__version__}", "hint")
+        bottom.addWidget(version)
+        bottom.addSpacing(12)
         bottom.addWidget(self.status, 1)
         bottom.addWidget(save)
 

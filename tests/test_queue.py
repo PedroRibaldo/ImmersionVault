@@ -136,7 +136,7 @@ def test_missing_key_needs_key(conn, tmp_path):
     outcome = run(conn, eid, tmp_path, enrich_fn=always(gemini.AuthError("no key")))
     assert outcome is Outcome.NEEDS_KEY
     e = repo.get_entry(conn, eid)
-    assert e.status == "pending" and "API key" in e.error_msg
+    assert e.status == "pending" and "Add a Gemini API key in Settings" in e.error_msg
 
 
 def test_audio_is_generated_while_gemini_is_down(conn, tmp_path):

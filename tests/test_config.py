@@ -55,3 +55,47 @@ def test_malformed_voice_prefs_are_dropped(tmp_path):
     path = tmp_path / "settings.json"
     path.write_text(json.dumps({"voice_prefs": "nope"}), encoding="utf-8")
     assert load_settings(path).voice_prefs == {}
+
+
+import sys  # noqa: E402
+
+import pytest  # noqa: E402
+
+from immersionvault import config, secrets_store  # noqa: E402
+
+windows_only = pytest.mark.skipif(sys.platform != "win32", reason="DPAPI is Windows-only")
+
+
+@windows_only
+def test_key_is_encrypted_on_disk(tmp_path):
+    path = tmp_path / "settings.json"
+    save_settings(path, Settings(gemini_api_key="AIza-123"))
+    text = path.read_text(encoding="utf-8")
+    assert "AIza-123" not in text and config.PROTECTED_KEY_FIELD in text
+    assert '"gemini_api_key"' not in text
+    assert load_settings(path).gemini_api_key == "AIza-123"
+
+
+@windows_only
+def test_plaintext_key_is_migrated_on_load(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"gemini_api_key": "AIza-123", "hotkey": "Ctrl+Alt+V"}),
+                    encoding="utf-8")
+    s = load_settings(path)
+    assert s.gemini_api_key == "AIza-123" and s.hotkey == "Ctrl+Alt+V"
+    assert "AIza-123" not in path.read_text(encoding="utf-8")
+
+
+def test_undecryptable_key_becomes_empty(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({config.PROTECTED_KEY_FIELD: "bm9wZQ=="}), encoding="utf-8")
+    assert load_settings(path).gemini_api_key == ""
+
+
+def test_plaintext_fallback_when_dpapi_unavailable(tmp_path, monkeypatch):
+    def fail(_text):
+        raise secrets_store.SecretError("no DPAPI")
+    monkeypatch.setattr(secrets_store, "protect", fail)
+    path = tmp_path / "settings.json"
+    save_settings(path, Settings(gemini_api_key="k"))
+    assert json.loads(path.read_text(encoding="utf-8"))["gemini_api_key"] == "k"

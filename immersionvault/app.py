@@ -6,7 +6,7 @@ from dataclasses import replace
 from datetime import date
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QThread, Signal, Slot
+from PySide6.QtCore import QLocale, QObject, QThread, Signal, Slot
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QApplication, QDialog, QFileDialog, QMenu, QMessageBox, QSystemTrayIcon,
@@ -27,6 +27,7 @@ from immersionvault.ui.library_view import LibraryView
 from immersionvault.ui.main_window import MainWindow
 from immersionvault.ui.quiz_view import QuizView
 from immersionvault.ui.settings_view import SettingsView
+from immersionvault.ui.setup_wizard import SetupWizard, default_target, guess_native
 from immersionvault.ui.theme import make_app_icon
 
 APP_NAME = "ImmersionVault"
@@ -44,6 +45,7 @@ class AppController(QObject):
         self._settings_file = paths.settings_path(base_dir)
         self._audio_dir = paths.audio_dir(base_dir)
         self._audio_dir.mkdir(parents=True, exist_ok=True)
+        self._first_run = not self._settings_file.exists()
         self._settings = config.load_settings(self._settings_file)
         self._conn = schema.connect(paths.db_path(base_dir))
         self._player = AudioPlayer(self)
@@ -51,8 +53,10 @@ class AppController(QObject):
 
         language = self._settings.target_language
         self.library = LibraryView(self._conn, on_open_card=self.open_card, on_retry=self._retry_entry,
-                                   language=language, on_export=self._export)
-        self.settings_view = SettingsView(self._settings, on_save=self._apply_settings, data_dir=base_dir)
+                                   language=language, on_export=self._export,
+                                   on_open_settings=self._open_settings)
+        self.settings_view = SettingsView(self._settings, on_save=self._apply_settings, data_dir=base_dir,
+                                          on_run_setup=self.run_setup)
         self.dashboard = DashboardView(self._conn, language=language)
         self.quiz = QuizView(self._conn, self._audio_dir, self._player, on_progress=self._on_quiz_progress,
                              language=language)
@@ -83,14 +87,15 @@ class AppController(QObject):
         if getattr(sys, "frozen", False) and paths.is_inside_onedrive(self._base):
             QMessageBox.warning(
                 self.window, APP_NAME,
-                "ImmersionVault is running from a OneDrive folder.\n\n"
-                "OneDrive syncing can corrupt vocab.db. Move the app folder to "
-                "C:\\ImmersionVault and use a desktop shortcut instead.",
+                f"ImmersionVault's data folder is inside OneDrive:\n{self._base}\n\n"
+                "OneDrive syncing can corrupt vocab.db. Move ImmersionVault.exe and its "
+                "data out of OneDrive (for example to C:\\ImmersionVault).",
             )
         self.library.refresh()
-        if not self._settings.gemini_api_key:
-            self.window.show_page("settings")
+        self._update_key_banner()
         self.show_main()
+        if self._first_run:
+            self.run_setup(first_run=True)
 
     def show_main(self) -> None:
         self._refresh_due()  # the day may have changed while the window was hidden
@@ -264,6 +269,14 @@ class AppController(QObject):
         config.save_settings(self._settings_file, new)
         self.settings_changed.emit(new)
         self._show_hotkey_hints()
+        self._update_key_banner()
+
+    def _update_key_banner(self) -> None:
+        self.library.set_key_missing(not self._settings.gemini_api_key)
+
+    def _open_settings(self) -> None:
+        self.window.show_page("settings")
+        self.show_main()
 
     def _show_hotkey_hints(self) -> None:
         hotkey = self._settings.hotkey
@@ -281,13 +294,34 @@ class AppController(QObject):
                          "your language. Change 'Your language' in Settings first.", warning=True)
             return
         self._store_settings(replace(self._settings, target_language=code))
-        self.library.set_language(code)
-        self.quiz.set_language(code)
-        self.dashboard.set_language(code)
-        self.settings_view.set_language(code)
+        self._sync_language()
+        self.activeLanguageChanged.emit(code)
+
+    def _sync_language(self) -> None:
+        code = self._settings.target_language
+        self.window.set_language(code)
+        for view in (self.library, self.quiz, self.dashboard, self.settings_view):
+            view.set_language(code)
         self._refresh_due()
         self._refresh_dashboard_if_visible()
-        self.activeLanguageChanged.emit(code)
+
+    def run_setup(self, first_run: bool = False) -> None:
+        start = self._settings
+        if first_run:
+            native = guess_native(QLocale.system().name())
+            start = replace(start, native_language=native, target_language=default_target(native))
+        wizard = SetupWizard(start, parent=self.window)
+        wizard.exec()  # Cancel keeps whatever was chosen so far; settings.json is still written
+        new = wizard.result_settings()
+        error = self._apply_settings(new)
+        if error:  # usually the hotkey is taken by another program
+            self._apply_settings(replace(new, hotkey=self._settings.hotkey))
+            self._notify(f"Capture hotkey not changed: {error}", warning=True)
+        self.settings_view.load(self._settings)
+        self._sync_language()
+        if first_run:
+            self._notify(f"Press {self._settings.hotkey} while watching anything to "
+                         "capture a word.")
 
     def _apply_settings(self, new: Settings) -> str | None:
         if not valid_pair(new.native_language, new.target_language):
