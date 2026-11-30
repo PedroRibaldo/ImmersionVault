@@ -67,6 +67,12 @@ class LibraryRow:
     mastered: bool
 
 
+@dataclass(frozen=True)
+class ExportRow:
+    entry: Entry
+    audio: list[AudioRow]
+
+
 def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
@@ -376,6 +382,22 @@ def all_tags(conn: sqlite3.Connection) -> list[str]:
 
 def languages_in_use(conn: sqlite3.Connection) -> list[str]:
     return [r[0] for r in conn.execute("SELECT DISTINCT language FROM entries ORDER BY language")]
+
+
+# ---------- export ----------
+
+def export_rows(conn: sqlite3.Connection, *, language: str | None,
+                include_unenriched: bool) -> list[ExportRow]:
+    sql = "SELECT id FROM entries WHERE 1 = 1"
+    params: list[object] = []
+    if language:
+        sql += " AND language = ?"
+        params.append(language)
+    if not include_unenriched:
+        sql += " AND status = 'enriched'"
+    sql += " ORDER BY language, created_at, id"
+    entry_ids = [r[0] for r in conn.execute(sql, params).fetchall()]
+    return [ExportRow(get_entry(conn, eid), get_audio(conn, eid)) for eid in entry_ids]
 
 
 # ---------- enrichment work queue ----------

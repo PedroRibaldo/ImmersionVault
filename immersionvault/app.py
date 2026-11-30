@@ -8,9 +8,11 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, Signal, Slot
 from PySide6.QtGui import QGuiApplication
-from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
+from PySide6.QtWidgets import (
+    QApplication, QDialog, QFileDialog, QMenu, QMessageBox, QSystemTrayIcon,
+)
 
-from immersionvault import config, paths
+from immersionvault import config, export_service, paths
 from immersionvault.audio import AudioPlayer
 from immersionvault.config import Settings
 from immersionvault.db import repo, schema
@@ -19,6 +21,7 @@ from immersionvault.hotkey import GlobalHotkey, HotkeyError, parse_hotkey
 from immersionvault.languages import resolve_region, target_name, valid_pair
 from immersionvault.ui.capture_window import CaptureData, CaptureWindow
 from immersionvault.ui.dashboard_view import DashboardView
+from immersionvault.ui.export_dialog import ExportDialog, default_filename
 from immersionvault.ui.card_detail import CardDetailDialog
 from immersionvault.ui.library_view import LibraryView
 from immersionvault.ui.main_window import MainWindow
@@ -48,7 +51,7 @@ class AppController(QObject):
 
         language = self._settings.target_language
         self.library = LibraryView(self._conn, on_open_card=self.open_card, on_retry=self._retry_entry,
-                                   language=language)
+                                   language=language, on_export=self._export)
         self.settings_view = SettingsView(self._settings, on_save=self._apply_settings, data_dir=base_dir)
         self.dashboard = DashboardView(self._conn, language=language)
         self.quiz = QuizView(self._conn, self._audio_dir, self._player, on_progress=self._on_quiz_progress,
@@ -218,6 +221,36 @@ class AppController(QObject):
         self._refresh_due()
         if needs_worker:
             self.wake_worker.emit()
+
+    def _export(self) -> None:
+        dialog = ExportDialog(self._settings.target_language, parent=self.window)
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        options = dialog.options()
+        rows = repo.export_rows(self._conn, language=options.language,
+                                include_unenriched=options.include_unenriched)
+        if not rows:
+            QMessageBox.information(self.window, APP_NAME,
+                                    "Nothing to export: no cards match these options.")
+            return
+        downloads = Path.home() / "Downloads"
+        start = (downloads if downloads.is_dir() else Path.home()) / default_filename(
+            options, date.today())
+        file_filter = "Anki deck (*.apkg)" if options.fmt == "apkg" else "CSV file (*.csv)"
+        chosen, _ = QFileDialog.getSaveFileName(self.window, "Export cards", str(start), file_filter)
+        if not chosen:
+            return
+        target = Path(chosen)
+        try:
+            if options.fmt == "apkg":
+                count = export_service.export_apkg(rows, target, self._audio_dir,
+                                                   options.include_audio)
+            else:
+                count = export_service.export_csv(rows, target)
+        except OSError as exc:
+            QMessageBox.warning(self.window, APP_NAME, f"Export failed: {exc}")
+            return
+        self._notify(f"Exported {count} card{'s' if count != 1 else ''} to {target.name}")
 
     def _retry_entry(self, entry_id: int) -> None:
         repo.set_pending(self._conn, entry_id)

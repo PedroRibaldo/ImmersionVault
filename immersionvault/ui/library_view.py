@@ -51,7 +51,8 @@ def added_text(created_at: str) -> str:
 
 class LibraryView(QWidget):
     def __init__(self, conn: sqlite3.Connection, on_open_card: Callable[[int], None],
-                 on_retry: Callable[[int], None], *, language: str):
+                 on_retry: Callable[[int], None], *, language: str,
+                 on_export: Callable[[], None]):
         super().__init__()
         self._conn = conn
         self._language = language
@@ -125,8 +126,12 @@ class LibraryView(QWidget):
         self.retry_button.setIcon(glyph_icon(Glyph.REFRESH, size=16))
         self.open_button.clicked.connect(lambda: self._open_row(self.table.currentRow()))
         self.retry_button.clicked.connect(self._retry_selected)
+        self.export_button = QPushButton("Export…")
+        self.export_button.setToolTip("Save these cards as an Anki deck or a CSV file")
+        self.export_button.clicked.connect(on_export)
         bottom = QHBoxLayout()
         bottom.addWidget(self.count_label)
+        bottom.addWidget(self.export_button)
         bottom.addStretch(1)
         bottom.addWidget(self.retry_button)
         bottom.addWidget(self.open_button)
