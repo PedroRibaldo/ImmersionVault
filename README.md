@@ -33,10 +33,20 @@ Any combination works, except learning your own language. You can switch the lan
 
 ## Install
 
-1. Download **`ImmersionVault.exe`** from the [latest release](../../releases/latest). No installer is needed.
-2. Run it. Windows may show *"Windows protected your PC"* because the app is new and isn't code-signed (signing costs money, and this project is free). Click **More info → Run anyway**.
-3. *(Optional)* To check that the file is genuine, run `Get-FileHash .\ImmersionVault.exe -Algorithm SHA256` in PowerShell and compare the result with `ImmersionVault.exe.sha256` on the release page.
-4. A short setup asks for your languages, a Gemini key and your hotkey. After that, ImmersionVault lives in the system tray, next to the clock.
+**You need:** Windows 10 or 11 (64-bit) and an internet connection. There's no installer; the app is a single `.exe` file.
+
+1. **Download.** Open the [latest release](../../releases/latest) and, under **Assets**, click **`ImmersionVault.exe`**.
+   - If your browser says the file *"isn't commonly downloaded"* or *"could harm your device"*, that's because the app is new and isn't code-signed. In Edge: hover the download → **⋯** → **Keep** → **Show more** → **Keep anyway**. In Chrome: open the downloads list → **Keep**.
+2. **Put it somewhere permanent.** Make a folder such as `C:\ImmersionVault` or `Documents\ImmersionVault` and move the `.exe` there, rather than leaving it in Downloads. Avoid folders synced by OneDrive.
+3. **Run it.** Double-click `ImmersionVault.exe`. If Windows shows *"Windows protected your PC"*, click **More info → Run anyway**. You only have to do this once.
+   - Antivirus software occasionally flags apps packaged like this one (PyInstaller) by mistake. If yours quarantines it, you can check the file (next step) and restore it, or [run from source](#run-from-source) instead.
+4. **Set it up.** A short setup asks for your languages, a free Gemini key ([how to get one](#getting-a-free-gemini-api-key)) and your capture hotkey. The first start can take 10-20 seconds while Windows unpacks the app.
+
+**Where is it?** Closing the window doesn't quit the app; it keeps running in the **system tray**, next to the clock.
+
+**Update:** download the new `ImmersionVault.exe` and replace the old one. Your words are kept, because they're stored separately (see [What the app touches](#what-the-app-touches)).
+
+**Uninstall:** quit it from the tray icon, delete `ImmersionVault.exe`, and, if you also want to delete your words, delete the folder `%LOCALAPPDATA%\ImmersionVault` (paste that into the File Explorer address bar).
 
 ## Getting a free Gemini API key
 

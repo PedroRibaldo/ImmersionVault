@@ -2,16 +2,10 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import pytest  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from immersionvault.config import Settings  # noqa: E402
 from immersionvault.ui.settings_view import SettingsView  # noqa: E402
 
-
-@pytest.fixture(scope="module")
-def app():
-    return QApplication.instance() or QApplication([])
 
 
 def test_native_choice_and_voice_saved_per_language(app):

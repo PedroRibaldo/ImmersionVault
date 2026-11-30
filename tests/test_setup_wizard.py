@@ -2,18 +2,12 @@ import os
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-import pytest  # noqa: E402
 from PySide6.QtGui import QKeySequence  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from immersionvault.config import Settings  # noqa: E402
 from immersionvault.enrichment import gemini  # noqa: E402
 from immersionvault.ui.setup_wizard import SetupWizard, default_target, guess_native  # noqa: E402
 
-
-@pytest.fixture(scope="module")
-def app():
-    return QApplication.instance() or QApplication([])
 
 
 def no_check(key, model):

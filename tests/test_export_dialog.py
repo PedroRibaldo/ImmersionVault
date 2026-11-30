@@ -4,16 +4,10 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from datetime import date  # noqa: E402
 
-import pytest  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from immersionvault.export_service import ExportOptions  # noqa: E402
 from immersionvault.ui.export_dialog import ExportDialog, default_filename  # noqa: E402
 
-
-@pytest.fixture(scope="module")
-def app():
-    return QApplication.instance() or QApplication([])
 
 
 def test_defaults_then_csv_disables_audio(app):
