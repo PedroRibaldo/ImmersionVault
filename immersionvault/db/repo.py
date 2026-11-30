@@ -381,3 +381,46 @@ def entries_needing_work(conn: sqlite3.Connection) -> list[int]:
         "     AND TRIM(x.sentence) <> '')"
         ") ORDER BY e.id")]
     return pending + missing_audio
+
+
+# ---------- quiz ----------
+
+def due_entry_ids(conn: sqlite3.Connection, today: date) -> list[int]:
+    """Enriched entries whose review is due today or overdue (most overdue first)."""
+    return [r[0] for r in conn.execute(
+        "SELECT e.id FROM entries e JOIN srs_state s ON s.entry_id = e.id "
+        "WHERE e.status = 'enriched' AND s.due_date <= ? ORDER BY s.due_date, e.id",
+        (today.isoformat(),),
+    )]
+
+
+def count_due(conn: sqlite3.Connection, today: date) -> int:
+    return conn.execute(
+        "SELECT COUNT(*) FROM entries e JOIN srs_state s ON s.entry_id = e.id "
+        "WHERE e.status = 'enriched' AND s.due_date <= ?",
+        (today.isoformat(),),
+    ).fetchone()[0]
+
+
+def add_review(conn: sqlite3.Connection, entry_id: int, quiz_mode: str, *, correct: bool,
+               first_attempt: bool, reviewed_at: str | None = None) -> None:
+    with conn:
+        conn.execute(
+            "INSERT INTO reviews (entry_id, reviewed_at, quiz_mode, correct, first_attempt) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (entry_id, reviewed_at or _now(), quiz_mode, int(correct), int(first_attempt)),
+        )
+
+
+def mark_quiz_day_completed(conn: sqlite3.Connection, day: date) -> None:
+    with conn:
+        conn.execute(
+            "INSERT OR IGNORE INTO quiz_days (day, completed_at) VALUES (?, ?)",
+            (day.isoformat(), _now()),
+        )
+
+
+def quiz_day_completed(conn: sqlite3.Connection, day: date) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM quiz_days WHERE day = ?", (day.isoformat(),)
+    ).fetchone() is not None

@@ -42,3 +42,42 @@ def like_pattern(text: str) -> str:
     base = unaccent(text.strip()) or ""
     escaped = base.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     return f"%{escaped}%"
+
+
+def _fold_char(ch: str) -> str:
+    """One-char accent/case fold; falls back to lower() when folding would change length."""
+    folded = unaccent(ch) or ""
+    return folded if len(folded) == 1 else ch.lower()
+
+
+def find_term_spans(sentence: str, term: str) -> list[tuple[int, int]]:
+    """(start, end) indices of whole-word, accent/case-insensitive matches of term in sentence."""
+    needle = "".join(_fold_char(c) for c in term.strip())
+    if not needle:
+        return []
+    hay = "".join(_fold_char(c) for c in sentence)
+    spans: list[tuple[int, int]] = []
+    start = hay.find(needle)
+    while start != -1:
+        end = start + len(needle)
+        before_ok = start == 0 or not hay[start - 1].isalnum()
+        after_ok = end == len(hay) or not hay[end].isalnum()
+        if before_ok and after_ok:
+            spans.append((start, end))
+        start = hay.find(needle, end if before_ok and after_ok else start + 1)
+    return spans
+
+
+def highlight_html(sentence: str, term: str, color: str) -> str:
+    """HTML-escaped sentence with every match of term wrapped in a coloured bold span."""
+    import html
+
+    parts: list[str] = []
+    cursor = 0
+    for start, end in find_term_spans(sentence, term):
+        parts.append(html.escape(sentence[cursor:start], quote=False))
+        parts.append(f'<span style="color:{color}; font-weight:600">'
+                     f"{html.escape(sentence[start:end], quote=False)}</span>")
+        cursor = end
+    parts.append(html.escape(sentence[cursor:], quote=False))
+    return "".join(parts)

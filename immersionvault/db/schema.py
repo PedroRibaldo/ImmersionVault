@@ -69,7 +69,15 @@ CREATE INDEX idx_srs_due ON srs_state(due_date);
 CREATE INDEX idx_reviews_date ON reviews(reviewed_at);
 """
 
-MIGRATIONS: dict[int, str] = {1: _V1}
+# v2: days on which the daily quiz was finished (or nothing was due) — feeds the streak.
+_V2 = """
+CREATE TABLE quiz_days (
+    day          TEXT PRIMARY KEY,
+    completed_at TEXT NOT NULL
+);
+"""
+
+MIGRATIONS: dict[int, str] = {1: _V1, 2: _V2}
 SCHEMA_VERSION = max(MIGRATIONS)
 
 

@@ -36,3 +36,24 @@ def test_parse_tags_empty():
 def test_like_pattern_unaccents_and_escapes():
     assert like_pattern("Canción") == "%cancion%"
     assert like_pattern("50%_off") == "%50\\%\\_off%"
+
+
+from immersionvault.text_utils import find_term_spans, highlight_html
+
+
+def test_find_term_spans_is_case_and_accent_insensitive():
+    assert find_term_spans("¡Qué CHEVERE está! Muy chévere.", "chévere") == [(5, 12), (23, 30)]
+
+
+def test_find_term_spans_multiword_and_missing():
+    assert find_term_spans("No me da la gana, tío.", "me da la gana") == [(3, 16)]
+    assert find_term_spans("Tengo hambre.", "tener") == []
+
+
+def test_find_term_spans_whole_words_only():
+    assert find_term_spans("vale, valencia", "vale") == [(0, 4)]
+
+
+def test_highlight_html_escapes_and_wraps():
+    html = highlight_html("<b>¡Qué chévere!</b>", "chevere", "#abc")
+    assert html == '&lt;b&gt;¡Qué <span style="color:#abc; font-weight:600">chévere</span>!&lt;/b&gt;'

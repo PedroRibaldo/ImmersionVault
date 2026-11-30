@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import sys
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 
 from PySide6.QtCore import QObject, QThread, Signal, Slot
@@ -19,6 +20,7 @@ from immersionvault.ui.capture_window import CaptureData, CaptureWindow
 from immersionvault.ui.card_detail import CardDetailDialog
 from immersionvault.ui.library_view import LibraryView
 from immersionvault.ui.main_window import MainWindow
+from immersionvault.ui.quiz_view import QuizView
 from immersionvault.ui.settings_view import SettingsView
 from immersionvault.ui.theme import make_app_icon
 
@@ -43,7 +45,13 @@ class AppController(QObject):
 
         self.library = LibraryView(self._conn, on_open_card=self.open_card, on_retry=self._retry_entry)
         self.settings_view = SettingsView(self._settings, on_save=self._apply_settings)
-        self.window = MainWindow(self.library, self.settings_view)
+        self.quiz = QuizView(self._conn, self._audio_dir, self._player, on_progress=self._on_quiz_progress)
+        self.window = MainWindow([
+            ("quiz", "Quiz", self.quiz),
+            ("library", "Library", self.library),
+            ("settings", "Settings", self.settings_view),
+        ])
+        self.window.page_changed.connect(self._on_page_changed)
         self.capture = CaptureWindow(on_save=self._save_capture)
 
         self._setup_tray()
@@ -71,6 +79,7 @@ class AppController(QObject):
         self.show_main()
 
     def show_main(self) -> None:
+        self._refresh_due()  # the day may have changed while the window was hidden
         self.window.showNormal()
         self.window.raise_()
         self.window.activateWindow()
@@ -124,6 +133,23 @@ class AppController(QObject):
     @Slot(int)
     def _on_entry_changed(self, _entry_id: int) -> None:
         self.library.schedule_refresh()
+        self._refresh_due()
+
+    # ---------- quiz ----------
+
+    def _refresh_due(self) -> None:
+        due = repo.count_due(self._conn, date.today())
+        self.window.set_nav_label("quiz", f"Quiz ({due})" if due else "Quiz")
+        self.quiz.refresh()  # no-op while a session is running
+
+    def _on_quiz_progress(self) -> None:
+        self.library.schedule_refresh()
+        due = repo.count_due(self._conn, date.today())
+        self.window.set_nav_label("quiz", f"Quiz ({due})" if due else "Quiz")
+
+    def _on_page_changed(self, key: str) -> None:
+        if key == "quiz":
+            self.quiz.setFocus()
 
     @Slot(int, str)
     def _on_entry_enriched(self, _entry_id: int, term: str) -> None:
@@ -152,6 +178,7 @@ class AppController(QObject):
         if data.source and data.source != self._settings.last_source:
             self._store_settings(replace(self._settings, last_source=data.source))
         self.library.refresh()
+        self._refresh_due()
         self.wake_worker.emit()
 
     # ---------- library / cards ----------
@@ -165,6 +192,7 @@ class AppController(QObject):
 
     def _on_card_changed(self, needs_worker: bool) -> None:
         self.library.refresh()
+        self._refresh_due()
         if needs_worker:
             self.wake_worker.emit()
 
