@@ -16,6 +16,7 @@ from immersionvault.config import Settings
 from immersionvault.db import repo, schema
 from immersionvault.enrichment.worker import EnrichmentWorker
 from immersionvault.hotkey import GlobalHotkey, HotkeyError, parse_hotkey
+from immersionvault.languages import resolve_region, target_name, valid_pair
 from immersionvault.ui.capture_window import CaptureData, CaptureWindow
 from immersionvault.ui.dashboard_view import DashboardView
 from immersionvault.ui.card_detail import CardDetailDialog
@@ -31,6 +32,7 @@ APP_NAME = "ImmersionVault"
 class AppController(QObject):
     wake_worker = Signal()
     settings_changed = Signal(object)
+    activeLanguageChanged = Signal(str)
 
     def __init__(self, app: QApplication, base_dir: Path):
         super().__init__()
@@ -44,10 +46,13 @@ class AppController(QObject):
         self._player = AudioPlayer(self)
         self._key_warning_shown = False
 
-        self.library = LibraryView(self._conn, on_open_card=self.open_card, on_retry=self._retry_entry)
+        language = self._settings.target_language
+        self.library = LibraryView(self._conn, on_open_card=self.open_card, on_retry=self._retry_entry,
+                                   language=language)
         self.settings_view = SettingsView(self._settings, on_save=self._apply_settings, data_dir=base_dir)
-        self.dashboard = DashboardView(self._conn)
-        self.quiz = QuizView(self._conn, self._audio_dir, self._player, on_progress=self._on_quiz_progress)
+        self.dashboard = DashboardView(self._conn, language=language)
+        self.quiz = QuizView(self._conn, self._audio_dir, self._player, on_progress=self._on_quiz_progress,
+                             language=language)
         self.window = MainWindow([
             ("quiz", "Quiz", self.quiz),
             ("library", "Library", self.library),
@@ -55,6 +60,8 @@ class AppController(QObject):
             ("settings", "Settings", self.settings_view),
         ])
         self.window.page_changed.connect(self._on_page_changed)
+        self.window.set_language(self._settings.target_language)
+        self.window.language_changed.connect(self._on_language_changed)
         self.capture = CaptureWindow(on_save=self._save_capture)
         self._show_hotkey_hints()
 
@@ -143,7 +150,7 @@ class AppController(QObject):
     # ---------- quiz ----------
 
     def _refresh_due(self) -> None:
-        due = repo.count_due(self._conn, date.today())
+        due = repo.count_due(self._conn, date.today(), language=self._settings.target_language)
         self.window.set_nav_label("quiz", f"Quiz ({due})" if due else "Quiz")
         self.quiz.refresh()  # no-op while a session is running
         self._refresh_dashboard_if_visible()
@@ -154,7 +161,7 @@ class AppController(QObject):
 
     def _on_quiz_progress(self) -> None:
         self.library.schedule_refresh()
-        due = repo.count_due(self._conn, date.today())
+        due = repo.count_due(self._conn, date.today(), language=self._settings.target_language)
         self.window.set_nav_label("quiz", f"Quiz ({due})" if due else "Quiz")
 
     def _on_page_changed(self, key: str) -> None:
@@ -176,14 +183,17 @@ class AppController(QObject):
     # ---------- capture ----------
 
     def open_capture(self) -> None:
+        language = self._settings.target_language
+        region_pref, _gender = self._settings.voice_pref(language)
         self.capture.open(
             QGuiApplication.clipboard().text(), self._settings.last_source,
-            self._settings.target_language, self._settings.default_voice_region,
+            language, resolve_region(language, region_pref),
         )
 
     def _save_capture(self, data: CaptureData) -> None:
         repo.add_entry(
-            self._conn, language=self._settings.target_language, term=data.term,
+            self._conn, language=self._settings.target_language,
+            native_language=self._settings.native_language, term=data.term,
             context_sentence=data.sentence, source=data.source,
             voice_region=data.voice_region, manual_tags=data.tags,
         )
@@ -199,7 +209,8 @@ class AppController(QObject):
         if repo.get_entry(self._conn, entry_id) is None:
             return
         dialog = CardDetailDialog(self._conn, entry_id, self._audio_dir, self._player,
-                                  on_changed=self._on_card_changed, parent=self.window)
+                                  on_changed=self._on_card_changed,
+                                  current_native=self._settings.native_language, parent=self.window)
         dialog.exec()
 
     def _on_card_changed(self, needs_worker: bool) -> None:
@@ -227,7 +238,27 @@ class AppController(QObject):
         self.library.set_capture_hotkey(hotkey)
         self.quiz.set_capture_hotkey(hotkey)
 
+    @Slot(str)
+    def _on_language_changed(self, code: str) -> None:
+        if code == self._settings.target_language:
+            return
+        if not valid_pair(self._settings.native_language, code):
+            self.window.set_language(self._settings.target_language)
+            self._notify(f"You can't study {target_name(code)} with {target_name(code)} as "
+                         "your language. Change 'Your language' in Settings first.", warning=True)
+            return
+        self._store_settings(replace(self._settings, target_language=code))
+        self.library.set_language(code)
+        self.quiz.set_language(code)
+        self.dashboard.set_language(code)
+        self.settings_view.set_language(code)
+        self._refresh_due()
+        self._refresh_dashboard_if_visible()
+        self.activeLanguageChanged.emit(code)
+
     def _apply_settings(self, new: Settings) -> str | None:
+        if not valid_pair(new.native_language, new.target_language):
+            return "Your language and the language you're learning must be different."
         try:
             parse_hotkey(new.hotkey)
         except ValueError as exc:

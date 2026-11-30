@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QCursor, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
-from immersionvault.languages import region_label, regions
+from immersionvault.languages import region_label, regions, target_name
 from immersionvault.text_utils import clipboard_prefill, parse_tags
 from immersionvault.ui.quiz_view import key_legend_html
 from immersionvault.ui.theme import label, set_invalid
@@ -58,7 +58,8 @@ class CaptureWindow(QWidget):
         self.accent = QComboBox()
 
         title_row = QHBoxLayout()
-        title_row.addWidget(label("Capture a word", "captureTitle"))
+        self.title = label("Capture a word", "captureTitle")
+        title_row.addWidget(self.title)
         title_row.addStretch(1)
         hint = label("", "hint")
         hint.setText(key_legend_html([("Enter", "save"), ("Esc", "cancel")]))
@@ -85,6 +86,7 @@ class CaptureWindow(QWidget):
         QShortcut(QKeySequence("Esc"), self, activated=self.hide)
 
     def open(self, clipboard_text: str, last_source: str, language: str, default_region: str) -> None:
+        self.title.setText(f"Capture a word · {target_name(language)}")
         self.term.clear()
         self._clear_error()
         self.sentence.setText(clipboard_prefill(clipboard_text))

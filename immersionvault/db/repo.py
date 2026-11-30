@@ -10,7 +10,7 @@ from immersionvault.srs.scheduler import MASTERED_STREAK, SrsState, new_state
 from immersionvault.text_utils import like_pattern
 
 EDITABLE_FIELDS = frozenset(
-    {"term", "context_sentence", "source", "meaning_pt", "grammar_notes", "voice_region"}
+    {"term", "context_sentence", "source", "meaning_native", "grammar_notes", "voice_region"}
 )
 
 
@@ -19,7 +19,7 @@ class Example:
     id: int
     position: int
     sentence: str
-    translation_pt: str
+    translation_native: str
 
 
 @dataclass(frozen=True)
@@ -35,13 +35,14 @@ class Entry:
     term: str
     context_sentence: str | None
     source: str | None
-    meaning_pt: str | None
+    meaning_native: str | None
     grammar_notes: str | None
     voice_region: str | None
     status: str
     error_msg: str | None
     created_at: str
     updated_at: str
+    native_language: str
     examples: list[Example] = field(default_factory=list)
     tags: list[Tag] = field(default_factory=list)
 
@@ -59,7 +60,7 @@ class AudioRow:
 class LibraryRow:
     id: int
     term: str
-    meaning_pt: str | None
+    meaning_native: str | None
     status: str
     created_at: str
     box: int | None
@@ -102,7 +103,7 @@ def _detach_tags(conn: sqlite3.Connection, entry_id: int, kind: str) -> None:
 # ---------- entries ----------
 
 def add_entry(
-    conn: sqlite3.Connection, *, language: str, term: str,
+    conn: sqlite3.Connection, *, language: str, native_language: str, term: str,
     context_sentence: str | None = None, source: str | None = None,
     voice_region: str | None = None, manual_tags: Iterable[str] = (),
 ) -> int:
@@ -112,10 +113,11 @@ def add_entry(
     now = _now()
     with conn:
         cur = conn.execute(
-            "INSERT INTO entries (language, term, context_sentence, source, voice_region, "
-            "status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)",
-            (language, term, _blank_to_none(context_sentence), _blank_to_none(source),
-             voice_region, now, now),
+            "INSERT INTO entries (language, native_language, term, context_sentence, source, "
+            "voice_region, status, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?)",
+            (language, native_language, term, _blank_to_none(context_sentence),
+             _blank_to_none(source), voice_region, now, now),
         )
         entry_id = cur.lastrowid
         _attach_tags(conn, entry_id, manual_tags, "manual")
@@ -127,7 +129,7 @@ def get_entry(conn: sqlite3.Connection, entry_id: int) -> Entry | None:
     if row is None:
         return None
     examples = [
-        Example(r["id"], r["position"], r["sentence"], r["translation_pt"])
+        Example(r["id"], r["position"], r["sentence"], r["translation_native"])
         for r in conn.execute(
             "SELECT * FROM examples WHERE entry_id = ? ORDER BY position", (entry_id,)
         )
@@ -144,7 +146,7 @@ def get_entry(conn: sqlite3.Connection, entry_id: int) -> Entry | None:
 
 
 def apply_enrichment(
-    conn: sqlite3.Connection, entry_id: int, *, meaning_pt: str, grammar_notes: str,
+    conn: sqlite3.Connection, entry_id: int, *, meaning_native: str, grammar_notes: str,
     examples: Sequence[tuple[str, str]], auto_tags: Iterable[str],
     voice_region_if_unset: str | None, today: date,
 ) -> None:
@@ -155,16 +157,16 @@ def apply_enrichment(
             # Regenerating is cheap: files are cached by text + voice + speed.
             conn.execute("DELETE FROM audio WHERE entry_id = ?", (entry_id,))
         conn.execute(
-            "UPDATE entries SET meaning_pt = ?, grammar_notes = ?, "
+            "UPDATE entries SET meaning_native = ?, grammar_notes = ?, "
             "voice_region = COALESCE(voice_region, ?), status = 'enriched', error_msg = NULL, "
             "updated_at = ? WHERE id = ?",
-            (meaning_pt, grammar_notes, voice_region_if_unset, _now(), entry_id),
+            (meaning_native, grammar_notes, voice_region_if_unset, _now(), entry_id),
         )
         conn.execute("DELETE FROM examples WHERE entry_id = ?", (entry_id,))
         conn.execute("DELETE FROM audio WHERE entry_id = ? AND kind = 'example'", (entry_id,))
         for position, (sentence, translation) in enumerate(examples, start=1):
             conn.execute(
-                "INSERT INTO examples (entry_id, position, sentence, translation_pt) "
+                "INSERT INTO examples (entry_id, position, sentence, translation_native) "
                 "VALUES (?, ?, ?, ?)",
                 (entry_id, position, sentence, translation),
             )
@@ -202,6 +204,14 @@ def set_pending(conn: sqlite3.Connection, entry_id: int) -> None:
         )
 
 
+def set_native_language(conn: sqlite3.Connection, entry_id: int, native_language: str) -> None:
+    with conn:
+        conn.execute(
+            "UPDATE entries SET native_language = ?, updated_at = ? WHERE id = ?",
+            (native_language, _now(), entry_id),
+        )
+
+
 def update_entry_fields(conn: sqlite3.Connection, entry_id: int, **fields: str | None) -> None:
     unknown = set(fields) - EDITABLE_FIELDS
     if unknown:
@@ -219,11 +229,11 @@ def update_entry_fields(conn: sqlite3.Connection, entry_id: int, **fields: str |
         )
 
 
-def update_example(conn: sqlite3.Connection, example_id: int, sentence: str, translation_pt: str) -> None:
+def update_example(conn: sqlite3.Connection, example_id: int, sentence: str, translation_native: str) -> None:
     with conn:
         conn.execute(
-            "UPDATE examples SET sentence = ?, translation_pt = ? WHERE id = ?",
-            (sentence.strip(), translation_pt.strip(), example_id),
+            "UPDATE examples SET sentence = ?, translation_native = ? WHERE id = ?",
+            (sentence.strip(), translation_native.strip(), example_id),
         )
 
 
@@ -309,7 +319,7 @@ def search_entries(
     box: str | None = None, tag: str | None = None, status: str | None = None,
 ) -> list[LibraryRow]:
     sql = (
-        "SELECT e.id, e.term, e.meaning_pt, e.status, e.created_at, s.box, s.weekly_streak "
+        "SELECT e.id, e.term, e.meaning_native, e.status, e.created_at, s.box, s.weekly_streak "
         "FROM entries e LEFT JOIN srs_state s ON s.entry_id = e.id WHERE 1 = 1"
     )
     params: list[object] = []
@@ -317,7 +327,7 @@ def search_entries(
         pattern = like_pattern(text)
         sql += (
             " AND (unaccent(e.term) LIKE ? ESCAPE '\\'"
-            " OR unaccent(COALESCE(e.meaning_pt, '')) LIKE ? ESCAPE '\\'"
+            " OR unaccent(COALESCE(e.meaning_native, '')) LIKE ? ESCAPE '\\'"
             " OR unaccent(COALESCE(e.context_sentence, '')) LIKE ? ESCAPE '\\'"
             " OR EXISTS (SELECT 1 FROM examples x WHERE x.entry_id = e.id"
             "            AND unaccent(x.sentence) LIKE ? ESCAPE '\\'))"
@@ -347,7 +357,7 @@ def search_entries(
     sql += " ORDER BY e.created_at DESC, e.id DESC"
     return [
         LibraryRow(
-            id=r["id"], term=r["term"], meaning_pt=r["meaning_pt"], status=r["status"],
+            id=r["id"], term=r["term"], meaning_native=r["meaning_native"], status=r["status"],
             created_at=r["created_at"], box=r["box"],
             mastered=r["box"] == 3 and (r["weekly_streak"] or 0) >= MASTERED_STREAK,
         )
@@ -385,20 +395,21 @@ def entries_needing_work(conn: sqlite3.Connection) -> list[int]:
 
 # ---------- quiz ----------
 
-def due_entry_ids(conn: sqlite3.Connection, today: date) -> list[int]:
-    """Enriched entries whose review is due today or overdue (most overdue first)."""
+def due_entry_ids(conn: sqlite3.Connection, today: date, *, language: str) -> list[int]:
+    """Enriched entries in `language` whose review is due today or overdue (most overdue first)."""
     return [r[0] for r in conn.execute(
         "SELECT e.id FROM entries e JOIN srs_state s ON s.entry_id = e.id "
-        "WHERE e.status = 'enriched' AND s.due_date <= ? ORDER BY s.due_date, e.id",
-        (today.isoformat(),),
+        "WHERE e.status = 'enriched' AND e.language = ? AND s.due_date <= ? "
+        "ORDER BY s.due_date, e.id",
+        (language, today.isoformat()),
     )]
 
 
-def count_due(conn: sqlite3.Connection, today: date) -> int:
+def count_due(conn: sqlite3.Connection, today: date, *, language: str) -> int:
     return conn.execute(
         "SELECT COUNT(*) FROM entries e JOIN srs_state s ON s.entry_id = e.id "
-        "WHERE e.status = 'enriched' AND s.due_date <= ?",
-        (today.isoformat(),),
+        "WHERE e.status = 'enriched' AND e.language = ? AND s.due_date <= ?",
+        (language, today.isoformat()),
     ).fetchone()[0]
 
 
@@ -412,17 +423,17 @@ def add_review(conn: sqlite3.Connection, entry_id: int, quiz_mode: str, *, corre
         )
 
 
-def mark_quiz_day_completed(conn: sqlite3.Connection, day: date) -> None:
+def mark_quiz_day_completed(conn: sqlite3.Connection, day: date, *, language: str) -> None:
     with conn:
         conn.execute(
-            "INSERT OR IGNORE INTO quiz_days (day, completed_at) VALUES (?, ?)",
-            (day.isoformat(), _now()),
+            "INSERT OR IGNORE INTO quiz_days (day, language, completed_at) VALUES (?, ?, ?)",
+            (day.isoformat(), language, _now()),
         )
 
 
-def quiz_day_completed(conn: sqlite3.Connection, day: date) -> bool:
+def quiz_day_completed(conn: sqlite3.Connection, day: date, *, language: str) -> bool:
     return conn.execute(
-        "SELECT 1 FROM quiz_days WHERE day = ?", (day.isoformat(),)
+        "SELECT 1 FROM quiz_days WHERE day = ? AND language = ?", (day.isoformat(), language)
     ).fetchone() is not None
 
 
@@ -433,41 +444,45 @@ def words_per_language(conn: sqlite3.Connection) -> dict[str, int]:
         "SELECT language, COUNT(*) FROM entries GROUP BY language ORDER BY language")}
 
 
-def created_dates(conn: sqlite3.Connection) -> dict[int, date]:
-    return {r[0]: date.fromisoformat(r[1][:10])
-            for r in conn.execute("SELECT id, created_at FROM entries")}
+def created_dates(conn: sqlite3.Connection, *, language: str) -> dict[int, date]:
+    return {r[0]: date.fromisoformat(r[1][:10]) for r in conn.execute(
+        "SELECT id, created_at FROM entries WHERE language = ?", (language,))}
 
 
-def first_attempt_answers(conn: sqlite3.Connection) -> list[tuple[int, date, bool]]:
+def first_attempt_answers(conn: sqlite3.Connection, *, language: str) -> list[tuple[int, date, bool]]:
     return [(r[0], date.fromisoformat(r[1][:10]), bool(r[2])) for r in conn.execute(
-        "SELECT entry_id, reviewed_at, correct FROM reviews WHERE first_attempt = 1 "
-        "ORDER BY reviewed_at, id")]
+        "SELECT r.entry_id, r.reviewed_at, r.correct FROM reviews r "
+        "JOIN entries e ON e.id = r.entry_id "
+        "WHERE r.first_attempt = 1 AND e.language = ? ORDER BY r.reviewed_at, r.id",
+        (language,))]
 
 
-def first_try_counts(conn: sqlite3.Connection, since: date) -> tuple[int, int]:
-    """(correct, total) first attempts reviewed on or after `since`."""
+def first_try_counts(conn: sqlite3.Connection, since: date, *, language: str) -> tuple[int, int]:
+    """(correct, total) first attempts in `language` reviewed on or after `since`."""
     row = conn.execute(
-        "SELECT COALESCE(SUM(correct), 0), COUNT(*) FROM reviews "
-        "WHERE first_attempt = 1 AND reviewed_at >= ?",
-        (since.isoformat(),),
+        "SELECT COALESCE(SUM(r.correct), 0), COUNT(*) FROM reviews r "
+        "JOIN entries e ON e.id = r.entry_id "
+        "WHERE r.first_attempt = 1 AND e.language = ? AND r.reviewed_at >= ?",
+        (language, since.isoformat()),
     ).fetchone()
     return row[0], row[1]
 
 
-def completed_quiz_days(conn: sqlite3.Connection) -> set[date]:
-    return {date.fromisoformat(r[0]) for r in conn.execute("SELECT day FROM quiz_days")}
+def completed_quiz_days(conn: sqlite3.Connection, *, language: str) -> set[date]:
+    return {date.fromisoformat(r[0]) for r in conn.execute(
+        "SELECT day FROM quiz_days WHERE language = ?", (language,))}
 
 
-def srs_box_rows(conn: sqlite3.Connection) -> list[tuple[int, int]]:
-    """(box, weekly_streak) for every scheduled, enriched card."""
+def srs_box_rows(conn: sqlite3.Connection, *, language: str) -> list[tuple[int, int]]:
+    """(box, weekly_streak) for every scheduled, enriched card in `language`."""
     return [(r[0], r[1]) for r in conn.execute(
         "SELECT s.box, s.weekly_streak FROM srs_state s JOIN entries e ON e.id = s.entry_id "
-        "WHERE e.status = 'enriched'")]
+        "WHERE e.status = 'enriched' AND e.language = ?", (language,))]
 
 
-def count_scheduled(conn: sqlite3.Connection) -> int:
-    """Enriched cards that are in the review schedule at all."""
+def count_scheduled(conn: sqlite3.Connection, *, language: str) -> int:
+    """Enriched cards in `language` that are in the review schedule at all."""
     return conn.execute(
         "SELECT COUNT(*) FROM srs_state s JOIN entries e ON e.id = s.entry_id "
-        "WHERE e.status = 'enriched'"
+        "WHERE e.status = 'enriched' AND e.language = ?", (language,)
     ).fetchone()[0]

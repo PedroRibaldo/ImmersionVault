@@ -55,8 +55,8 @@ def test_synthesize_failure_raises_and_leaves_no_partial_file(tmp_path):
 
 def test_audio_targets(conn):
     from datetime import date
-    eid = repo.add_entry(conn, language="es", term="hola", context_sentence="Hola, Juan.")
-    repo.apply_enrichment(conn, eid, meaning_pt="m", grammar_notes="",
+    eid = repo.add_entry(conn, language="es", native_language="pt-BR", term="hola", context_sentence="Hola, Juan.")
+    repo.apply_enrichment(conn, eid, meaning_native="m", grammar_notes="",
                           examples=[("Uno.", "a"), ("  ", "b")], auto_tags=[],
                           voice_region_if_unset=None, today=date(2026, 12, 1))
     e = repo.get_entry(conn, eid)

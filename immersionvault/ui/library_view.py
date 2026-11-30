@@ -13,7 +13,6 @@ from PySide6.QtWidgets import (
 )
 
 from immersionvault.db import repo
-from immersionvault.languages import LANGUAGE_NAMES
 from immersionvault.stats import BOX_LABELS as INTERVAL_LABELS
 from immersionvault.ui.theme import (
     ACCENT, ERROR, FAINT, MUTED, PAGE_MARGINS, Glyph, glyph_icon, label, page_header,
@@ -37,9 +36,9 @@ def meaning_cell(row: repo.LibraryRow) -> tuple[str, str | None]:
     """Text and colour for the Meaning column. Pending/failed entries explain themselves."""
     if row.status == "failed":
         return "Enrichment failed · select it and click Retry", ERROR
-    if row.status == "pending" or not row.meaning_pt:
+    if row.status == "pending" or not row.meaning_native:
         return "Enriching…", MUTED
-    return row.meaning_pt, None
+    return row.meaning_native, None
 
 
 def added_text(created_at: str) -> str:
@@ -52,9 +51,10 @@ def added_text(created_at: str) -> str:
 
 class LibraryView(QWidget):
     def __init__(self, conn: sqlite3.Connection, on_open_card: Callable[[int], None],
-                 on_retry: Callable[[int], None]):
+                 on_retry: Callable[[int], None], *, language: str):
         super().__init__()
         self._conn = conn
+        self._language = language
         self._on_open_card = on_open_card
         self._on_retry = on_retry
         self._hotkey = "Ctrl+Shift+Space"
@@ -63,7 +63,6 @@ class LibraryView(QWidget):
         self.search.setClearButtonEnabled(True)
         self.search.addAction(glyph_icon(Glyph.SEARCH, MUTED, size=16),
                               QLineEdit.ActionPosition.LeadingPosition)
-        self.language_filter = QComboBox()
         self.box_filter = QComboBox()
         for text, data in (("Any interval", None), ("Daily", "1"), ("Every 3 days", "2"),
                            ("Weekly", "3"), ("★ Mastered", "mastered")):
@@ -73,7 +72,7 @@ class LibraryView(QWidget):
         for text, data in (("Any status", None), ("Enriching", "pending"),
                            ("Ready", "enriched"), ("Failed", "failed")):
             self.status_filter.addItem(text, data)
-        self._combos = (self.language_filter, self.box_filter, self.tag_filter, self.status_filter)
+        self._combos = (self.box_filter, self.tag_filter, self.status_filter)
 
         filters = QHBoxLayout()
         filters.setSpacing(8)
@@ -153,6 +152,10 @@ class LibraryView(QWidget):
     def set_capture_hotkey(self, hotkey: str) -> None:
         self._hotkey = hotkey
 
+    def set_language(self, language: str) -> None:
+        self._language = language
+        self.refresh()
+
     def schedule_refresh(self) -> None:
         self._debounce.start()
 
@@ -173,7 +176,7 @@ class LibraryView(QWidget):
         self._reload_dynamic_filters()
         rows = repo.search_entries(
             self._conn, text=self.search.text(),
-            language=self.language_filter.currentData(), box=self.box_filter.currentData(),
+            language=self._language, box=self.box_filter.currentData(),
             tag=self.tag_filter.currentData(), status=self.status_filter.currentData(),
         )
         self.table.setRowCount(len(rows))
@@ -223,8 +226,6 @@ class LibraryView(QWidget):
 
     def _reload_dynamic_filters(self) -> None:
         options = (
-            (self.language_filter, "All languages",
-             [(LANGUAGE_NAMES.get(code, code), code) for code in repo.languages_in_use(self._conn)]),
             (self.tag_filter, "All tags", [(name, name) for name in repo.all_tags(self._conn)]),
         )
         for combo, all_label, values in options:

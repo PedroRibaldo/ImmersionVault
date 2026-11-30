@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import requests
 
-from immersionvault.languages import NATIVE_LANGUAGE_NAME
+from immersionvault.languages import NativeLanguage, TargetLanguage
 
 API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 REGISTERS = ("neutral", "formal", "informal", "slang", "vulgar")
@@ -18,7 +18,7 @@ FALLBACK_MODELS = ("gemini-flash-lite-latest", "gemini-3.5-flash-lite")
 RESPONSE_SCHEMA = {
     "type": "OBJECT",
     "properties": {
-        "meaning_pt": {"type": "STRING"},
+        "meaning": {"type": "STRING"},
         "grammar_notes": {"type": "STRING"},
         "part_of_speech": {"type": "STRING"},
         "register": {"type": "STRING", "enum": list(REGISTERS)},
@@ -31,13 +31,13 @@ RESPONSE_SCHEMA = {
                 "type": "OBJECT",
                 "properties": {
                     "sentence": {"type": "STRING"},
-                    "translation_pt": {"type": "STRING"},
+                    "translation": {"type": "STRING"},
                 },
-                "required": ["sentence", "translation_pt"],
+                "required": ["sentence", "translation"],
             },
         },
     },
-    "required": ["meaning_pt", "grammar_notes", "part_of_speech", "register", "region", "examples"],
+    "required": ["meaning", "grammar_notes", "part_of_speech", "register", "region", "examples"],
 }
 
 
@@ -67,7 +67,7 @@ class ModelUnavailable(GeminiError):
 
 @dataclass(frozen=True)
 class Enrichment:
-    meaning_pt: str
+    meaning: str
     grammar_notes: str
     part_of_speech: str
     register: str
@@ -75,7 +75,8 @@ class Enrichment:
     examples: list[tuple[str, str]]
 
 
-def build_prompt(term: str, sentence: str | None, language_name: str, native_name: str) -> str:
+def build_prompt(term: str, sentence: str | None, target: TargetLanguage,
+                 native: NativeLanguage) -> str:
     if sentence:
         context = f'Sentence where the learner found it: "{sentence}"'
         meaning_rule = "the meaning of the term as used in that sentence"
@@ -83,21 +84,20 @@ def build_prompt(term: str, sentence: str | None, language_name: str, native_nam
         context = "No context sentence was provided."
         meaning_rule = "the most common meaning of the term"
     return (
-        f"You are helping a native {native_name} speaker learn {language_name} through immersion.\n"
+        f"You are helping a native {native.name} speaker learn {target.name} through immersion.\n"
         f'Term: "{term}"\n'
         f"{context}\n\n"
         "Fill in the JSON fields:\n"
-        f"- meaning_pt: {meaning_rule}, written in {native_name}. At most two short sentences. "
+        f"- meaning: {meaning_rule}, written in {native.name}. At most two short sentences. "
         "For idioms or slang, explain the sense, not a literal translation.\n"
-        f"- grammar_notes: in {native_name}, brief notes: gender for nouns, infinitive plus "
-        "tense/person for conjugated verbs, irregularities.\n"
+        f"- grammar_notes: in {native.name}, brief notes: {target.grammar_hint}.\n"
         "- part_of_speech: one short lowercase English label (noun, verb, adjective, adverb, "
         "expression, ...).\n"
         "- register: one of neutral, formal, informal, slang, vulgar.\n"
-        "- region: the country or region where this usage is typical (e.g. Spain, Mexico, "
-        "Argentina), or null if it is used broadly.\n"
-        f"- examples: exactly two natural, everyday {language_name} sentences using the term with "
-        f"the same meaning, each with a {native_name} translation.\n"
+        "- region: the country or region where this usage is typical (e.g. "
+        f"{target.region_examples}), or null if it is used broadly.\n"
+        f"- examples: exactly two natural, everyday {target.name} sentences using the term with "
+        f"the same meaning, each with a {native.name} translation.\n"
     )
 
 
@@ -110,9 +110,9 @@ def parse_response(body: dict) -> Enrichment:
     if not isinstance(data, dict):
         raise InvalidResponse("response is not a JSON object")
 
-    meaning = data.get("meaning_pt")
+    meaning = data.get("meaning")
     if not isinstance(meaning, str) or not meaning.strip():
-        raise InvalidResponse("missing meaning_pt")
+        raise InvalidResponse("missing meaning")
 
     raw_examples = data.get("examples")
     if not isinstance(raw_examples, list) or len(raw_examples) < 2:
@@ -121,7 +121,7 @@ def parse_response(body: dict) -> Enrichment:
     for item in raw_examples[:2]:
         if not isinstance(item, dict) or not str(item.get("sentence") or "").strip():
             raise InvalidResponse("malformed example")
-        examples.append((str(item["sentence"]).strip(), str(item.get("translation_pt") or "").strip()))
+        examples.append((str(item["sentence"]).strip(), str(item.get("translation") or "").strip()))
 
     register = data.get("register")
     if register not in REGISTERS:
@@ -133,7 +133,7 @@ def parse_response(body: dict) -> Enrichment:
         region = region.strip()
 
     return Enrichment(
-        meaning_pt=meaning.strip(),
+        meaning=meaning.strip(),
         grammar_notes=str(data.get("grammar_notes") or "").strip(),
         part_of_speech=str(data.get("part_of_speech") or "").strip(),
         register=register,
@@ -158,14 +158,14 @@ def _raise_for_status(status: int, text: str) -> None:
 
 def enrich(
     term: str, sentence: str | None, *, api_key: str, model: str,
-    language_name: str = "Spanish", native_name: str = NATIVE_LANGUAGE_NAME,
+    target: TargetLanguage, native: NativeLanguage,
     http=None, timeout: float = 30,
 ) -> Enrichment:
     if not api_key.strip():
         raise AuthError("No Gemini API key set")
     http = http or requests
     payload = {
-        "contents": [{"parts": [{"text": build_prompt(term, sentence, language_name, native_name)}]}],
+        "contents": [{"parts": [{"text": build_prompt(term, sentence, target, native)}]}],
         "generationConfig": {
             "responseMimeType": "application/json",
             "responseSchema": RESPONSE_SCHEMA,

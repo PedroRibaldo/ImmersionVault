@@ -9,7 +9,7 @@ from pathlib import Path
 from immersionvault.config import Settings
 from immersionvault.db import repo
 from immersionvault.enrichment import gemini, tts
-from immersionvault.languages import LANGUAGE_NAMES, region_from_label, voice_for
+from immersionvault.languages import TARGETS, native, region_from_label, voice_for
 
 MAX_INVALID_ATTEMPTS = 2
 BASE_DELAY_SECONDS = 60
@@ -49,6 +49,11 @@ def _enrich_text(conn, entry: repo.Entry, settings: Settings, enrich_fn, today: 
     Busy (503/429/timeout) or retired (404) models fall through to the next candidate.
     An invalid response is retried on the same model; the second one marks the entry failed.
     """
+    target = TARGETS.get(entry.language)
+    if target is None:
+        repo.mark_failed(conn, entry.id, f"Unsupported target language: {entry.language}")
+        return Outcome.FAILED
+    native_language = native(entry.native_language)
     invalid_errors = 0
     models = candidate_models(settings.gemini_model)
     index = 0
@@ -57,7 +62,7 @@ def _enrich_text(conn, entry: repo.Entry, settings: Settings, enrich_fn, today: 
             result = enrich_fn(
                 entry.term, entry.context_sentence,
                 api_key=settings.gemini_api_key, model=models[index],
-                language_name=LANGUAGE_NAMES.get(entry.language, entry.language),
+                target=target, native=native_language,
             )
         except gemini.AuthError:
             repo.note_pending_reason(conn, entry.id, "Waiting for a valid Gemini API key (see Settings).")
@@ -73,7 +78,7 @@ def _enrich_text(conn, entry: repo.Entry, settings: Settings, enrich_fn, today: 
             continue
         repo.apply_enrichment(
             conn, entry.id,
-            meaning_pt=result.meaning_pt, grammar_notes=result.grammar_notes,
+            meaning_native=result.meaning, grammar_notes=result.grammar_notes,
             examples=result.examples, auto_tags=auto_tags_for(result),
             voice_region_if_unset=region_from_label(entry.language, result.region),
             today=today,
@@ -89,10 +94,10 @@ def _enrich_text(conn, entry: repo.Entry, settings: Settings, enrich_fn, today: 
 def fill_missing_audio(conn: sqlite3.Connection, entry_id: int, settings: Settings,
                        audio_dir: Path, *, synth_fn=tts.synthesize) -> int:
     entry = repo.get_entry(conn, entry_id)
-    if entry is None:
+    if entry is None or entry.language not in TARGETS:
         return 0
-    voice = voice_for(entry.language, entry.voice_region or settings.default_voice_region,
-                      settings.default_voice_gender)
+    region_pref, gender = settings.voice_pref(entry.language)
+    voice = voice_for(entry.language, entry.voice_region or region_pref, gender)
     existing = {(a.kind, a.ref_id, a.speed) for a in repo.get_audio(conn, entry_id)}
     failures = 0
     for target in tts.audio_targets(entry):

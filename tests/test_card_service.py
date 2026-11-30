@@ -7,8 +7,8 @@ from immersionvault.db import repo
 
 
 def setup_entry(conn, sentence="Hola, Juan."):
-    eid = repo.add_entry(conn, language="es", term="hola", context_sentence=sentence)
-    repo.apply_enrichment(conn, eid, meaning_pt="olá", grammar_notes="", examples=[("A.", "a"), ("B.", "b")],
+    eid = repo.add_entry(conn, language="es", native_language="pt-BR", term="hola", context_sentence=sentence)
+    repo.apply_enrichment(conn, eid, meaning_native="olá", grammar_notes="", examples=[("A.", "a"), ("B.", "b")],
                           auto_tags=[], voice_region_if_unset=None, today=date(2026, 12, 1))
     e = repo.get_entry(conn, eid)
     repo.add_audio(conn, eid, "term", None, "normal", "t.mp3")
@@ -22,8 +22,8 @@ def setup_entry(conn, sentence="Hola, Juan."):
 def unchanged(e):
     return CardEdits(
         term=e.term, context_sentence=e.context_sentence, source=e.source,
-        meaning_pt=e.meaning_pt, grammar_notes=e.grammar_notes, voice_region=e.voice_region,
-        manual_tags=[], examples=[ExampleEdit(x.id, x.sentence, x.translation_pt) for x in e.examples],
+        meaning_native=e.meaning_native, grammar_notes=e.grammar_notes, voice_region=e.voice_region,
+        manual_tags=[], examples=[ExampleEdit(x.id, x.sentence, x.translation_native) for x in e.examples],
     )
 
 
@@ -34,11 +34,11 @@ def kinds(conn, eid):
 def test_text_only_edit_keeps_audio(conn):
     eid, e = setup_entry(conn)
     before = kinds(conn, eid)
-    needs = card_service.save_card(conn, eid, replace(unchanged(e), meaning_pt="oi", manual_tags=["x"]))
+    needs = card_service.save_card(conn, eid, replace(unchanged(e), meaning_native="oi", manual_tags=["x"]))
     assert needs is False
     assert kinds(conn, eid) == before
     e2 = repo.get_entry(conn, eid)
-    assert e2.meaning_pt == "oi" and [t.name for t in e2.tags] == ["x"]
+    assert e2.meaning_native == "oi" and [t.name for t in e2.tags] == ["x"]
 
 
 def test_term_change_clears_only_term_audio(conn):
@@ -78,3 +78,13 @@ def test_editing_existing_sentence_does_not_reenrich(conn):
     card_service.save_card(conn, eid, replace(unchanged(e), context_sentence="Hola, Ana."))
     assert repo.get_entry(conn, eid).status == "enriched"
     assert ("context", 0) not in kinds(conn, eid)
+
+
+def test_reenrich_in_switches_native_language_and_queues(conn):
+    eid = repo.add_entry(conn, language="es", native_language="pt-BR", term="hola")
+    repo.apply_enrichment(conn, eid, meaning_native="olá", grammar_notes="", examples=[("A.", "a"), ("B.", "b")],
+                          auto_tags=[], voice_region_if_unset=None, today=date(2026, 12, 1))
+    card_service.reenrich_in(conn, eid, "en")
+    e = repo.get_entry(conn, eid)
+    assert (e.native_language, e.status) == ("en", "pending")
+    assert e.meaning_native == "olá"  # kept until Gemini replaces it

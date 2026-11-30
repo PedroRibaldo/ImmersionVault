@@ -5,12 +5,15 @@ import unicodedata
 
 MAX_PREFILL_CHARS = 300
 
+# Typographic apostrophes in subtitles vs the straight one people type.
+_APOSTROPHES = str.maketrans({"’": "'", "‘": "'", "ʼ": "'"})
+
 
 def unaccent(s: str | None) -> str | None:
-    """Remove diacritics and casefold, so 'Canción' matches 'cancion'."""
+    """Remove diacritics, fold apostrophes and casefold, so 'Canción' matches 'cancion'."""
     if s is None:
         return None
-    decomposed = unicodedata.normalize("NFD", s)
+    decomposed = unicodedata.normalize("NFD", s.translate(_APOSTROPHES))
     stripped = "".join(c for c in decomposed if unicodedata.category(c) != "Mn")
     return stripped.casefold()
 

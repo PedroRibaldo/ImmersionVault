@@ -15,7 +15,7 @@ class QuizCard:
     entry_id: int
     mode: str                         # "listen" | "context" | "flashcard"
     term: str
-    meaning_pt: str
+    meaning_native: str
     grammar_notes: str
     sentence: str | None              # context sentence, or an example when none was captured
     sentence_translation: str | None  # only known for Gemini examples

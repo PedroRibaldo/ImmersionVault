@@ -47,23 +47,24 @@ def build_card(conn: sqlite3.Connection, entry_id: int, audio_dir: Path,
     else:
         example = next((ex for ex in entry.examples if ex.sentence.strip()), None)
         if example is not None:
-            sentence, translation = example.sentence, example.translation_pt or None
+            sentence, translation = example.sentence, example.translation_native or None
             sentence_audio = _pick(files, "example", example.id)
     modes = available_modes(has_sentence=sentence is not None,
                             has_sentence_audio="normal" in sentence_audio)
     return QuizCard(
         entry_id=entry.id, mode=rng.choice(modes), term=entry.term,
-        meaning_pt=entry.meaning_pt or "", grammar_notes=entry.grammar_notes or "",
+        meaning_native=entry.meaning_native or "", grammar_notes=entry.grammar_notes or "",
         sentence=sentence, sentence_translation=translation,
         sentence_audio=sentence_audio, term_audio=_pick(files, "term", None),
     )
 
 
-def build_session(conn: sqlite3.Connection, audio_dir: Path, today: date,
+def build_session(conn: sqlite3.Connection, audio_dir: Path, today: date, *, language: str,
                   rng: random.Random | None = None) -> QuizSession:
     rng = rng or random.Random()
     cards = [c for c in (build_card(conn, eid, audio_dir, rng)
-                         for eid in repo.due_entry_ids(conn, today)) if c is not None]
+                         for eid in repo.due_entry_ids(conn, today, language=language))
+             if c is not None]
     rng.shuffle(cards)
     return QuizSession(cards)
 

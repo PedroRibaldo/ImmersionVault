@@ -7,16 +7,16 @@ TODAY = date(2026, 12, 1)
 
 
 def make(conn, term, *, enrich=True):
-    eid = repo.add_entry(conn, language="es", term=term)
+    eid = repo.add_entry(conn, language="es", native_language="pt-BR", term=term)
     if enrich:
-        repo.apply_enrichment(conn, eid, meaning_pt="m", grammar_notes="",
+        repo.apply_enrichment(conn, eid, meaning_native="m", grammar_notes="",
                               examples=[("Uno.", "Um."), ("Dos.", "Dois.")], auto_tags=[],
                               voice_region_if_unset=None, today=TODAY)
     return eid
 
 
-def test_schema_v2_has_quiz_days(conn):
-    assert schema.SCHEMA_VERSION == 2
+def test_schema_has_quiz_days(conn):
+    assert schema.SCHEMA_VERSION == 3
     assert conn.execute("SELECT COUNT(*) FROM quiz_days").fetchone()[0] == 0
 
 
@@ -30,7 +30,7 @@ def test_v1_database_upgrades_to_v2(tmp_path):
     old.commit()
     old.close()
     c = schema.connect(db)
-    assert c.execute("PRAGMA user_version").fetchone()[0] == 2
+    assert c.execute("PRAGMA user_version").fetchone()[0] == schema.SCHEMA_VERSION
     assert c.execute("SELECT term FROM entries").fetchone()[0] == "hola"
     c.close()
 
@@ -43,8 +43,8 @@ def test_due_entry_ids_only_enriched_and_due(conn):
     repo.reset_srs(conn, pending, TODAY)  # pending entries are never quizzed
     repo.save_srs(conn, SrsState(overdue, 2, TODAY - timedelta(days=4)))
     repo.save_srs(conn, SrsState(future, 2, TODAY + timedelta(days=1)))
-    assert repo.due_entry_ids(conn, TODAY) == [overdue, due_today]
-    assert repo.count_due(conn, TODAY) == 2
+    assert repo.due_entry_ids(conn, TODAY, language="es") == [overdue, due_today]
+    assert repo.count_due(conn, TODAY, language="es") == 2
 
 
 def test_add_review(conn):
@@ -57,16 +57,31 @@ def test_add_review(conn):
     assert [tuple(r) for r in rows] == [("listen", 0, 1), ("listen", 1, 0)]
 
 
-def test_mark_quiz_day_completed_is_idempotent(conn):
-    repo.mark_quiz_day_completed(conn, TODAY)
-    repo.mark_quiz_day_completed(conn, TODAY)
-    assert repo.quiz_day_completed(conn, TODAY)
-    assert not repo.quiz_day_completed(conn, TODAY + timedelta(days=1))
+def test_quiz_days_are_per_language_and_idempotent(conn):
+    repo.mark_quiz_day_completed(conn, TODAY, language="es")
+    repo.mark_quiz_day_completed(conn, TODAY, language="es")
+    assert repo.quiz_day_completed(conn, TODAY, language="es")
+    assert not repo.quiz_day_completed(conn, TODAY, language="it")
+    assert not repo.quiz_day_completed(conn, TODAY + timedelta(days=1), language="es")
+    assert repo.completed_quiz_days(conn, language="es") == {TODAY}
+    assert repo.completed_quiz_days(conn, language="it") == set()
 
 
 def test_count_scheduled_only_enriched_cards(conn):
-    assert repo.count_scheduled(conn) == 0
+    assert repo.count_scheduled(conn, language="es") == 0
     make(conn, "a")
     pending = make(conn, "b", enrich=False)
     repo.reset_srs(conn, pending, TODAY)
-    assert repo.count_scheduled(conn) == 1
+    assert repo.count_scheduled(conn, language="es") == 1
+
+
+def test_due_and_scheduled_are_per_language(conn):
+    es = make(conn, "hola")
+    it = repo.add_entry(conn, language="it", native_language="pt-BR", term="ciao")
+    repo.apply_enrichment(conn, it, meaning_native="oi", grammar_notes="",
+                          examples=[("Ciao.", "Oi."), ("Ciao!", "Oi!")], auto_tags=[],
+                          voice_region_if_unset=None, today=TODAY)
+    assert repo.due_entry_ids(conn, TODAY, language="es") == [es]
+    assert repo.due_entry_ids(conn, TODAY, language="it") == [it]
+    assert repo.count_due(conn, TODAY, language="it") == 1
+    assert repo.count_scheduled(conn, language="en") == 0

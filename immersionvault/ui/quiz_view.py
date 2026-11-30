@@ -62,7 +62,7 @@ def answer_html(card: QuizCard) -> str:
     """The revealed side: term, meaning, notes, and the sentence with its translation."""
     parts = [
         f'<div style="font-size:22pt; font-weight:600; color:{ACCENT}">{_esc(card.term)}</div>',
-        f'<div style="font-size:16pt; margin-top:6px">{_esc(card.meaning_pt)}</div>',
+        f'<div style="font-size:16pt; margin-top:6px">{_esc(card.meaning_native)}</div>',
     ]
     if card.grammar_notes:
         parts.append(f'<div style="color:{MUTED}; font-size:10pt; margin-top:6px">'
@@ -114,9 +114,10 @@ def _centered(widget: QWidget, max_width: int = CARD_MAX_WIDTH) -> QHBoxLayout:
 
 class QuizView(QWidget):
     def __init__(self, conn: sqlite3.Connection, audio_dir: Path, player: AudioPlayer,
-                 on_progress: Callable[[], None]):
+                 on_progress: Callable[[], None], *, language: str):
         super().__init__()
         self._conn = conn
+        self._language = language
         self._audio_dir = audio_dir
         self._player = player
         self._on_progress = on_progress
@@ -261,6 +262,13 @@ class QuizView(QWidget):
         if self._pages.currentIndex() == 0:
             self.refresh()
 
+    def set_language(self, language: str) -> None:
+        """Switch decks. An unfinished session is dropped; answers already given are saved."""
+        self._language = language
+        self._session = None
+        self._player.stop()
+        self.refresh()
+
     # ---------- state ----------
 
     @property
@@ -273,7 +281,7 @@ class QuizView(QWidget):
             return
         self._session = None
         self._today = date.today()
-        due = repo.count_due(self._conn, self._today)
+        due = repo.count_due(self._conn, self._today, language=self._language)
         if due:
             minutes = max(1, round(due * SECONDS_PER_CARD / 60))
             self.start_icon.setText(glyph_html(Glyph.QUIZ, ACCENT, 34))
@@ -282,8 +290,8 @@ class QuizView(QWidget):
                                       "come back at the end")
             self.start_hint.setText(key_legend_html([("Enter", "start")]))
         else:
-            if repo.count_scheduled(self._conn):  # an empty vault doesn't earn streak days
-                repo.mark_quiz_day_completed(self._conn, self._today)
+            if repo.count_scheduled(self._conn, language=self._language):  # an empty vault doesn't earn streak days
+                repo.mark_quiz_day_completed(self._conn, self._today, language=self._language)
                 self.start_title.setText("You're all caught up")
                 self.start_icon.setText(glyph_html(Glyph.CHECK, ACCENT, 34))
             else:
@@ -298,7 +306,8 @@ class QuizView(QWidget):
 
     def _start(self) -> None:
         self._today = date.today()
-        self._session = quiz_service.build_session(self._conn, self._audio_dir, self._today)
+        self._session = quiz_service.build_session(self._conn, self._audio_dir, self._today,
+                                                   language=self._language)
         if self._session.done:
             self.refresh()
             return
@@ -359,7 +368,7 @@ class QuizView(QWidget):
         quiz_service.record_answer(self._conn, result, self._today)
         self._player.stop()
         if self._session.done:
-            repo.mark_quiz_day_completed(self._conn, self._today)
+            repo.mark_quiz_day_completed(self._conn, self._today, language=self._language)
             self._show_finish()
         else:
             self._show_question()

@@ -77,7 +77,25 @@ CREATE TABLE quiz_days (
 );
 """
 
-MIGRATIONS: dict[int, str] = {1: _V1, 2: _V2}
+# v3: native language becomes data (Release 1); quiz streak days are per target language.
+_V3 = """
+ALTER TABLE entries  RENAME COLUMN meaning_pt     TO meaning_native;
+ALTER TABLE examples RENAME COLUMN translation_pt TO translation_native;
+ALTER TABLE entries  ADD COLUMN native_language TEXT NOT NULL DEFAULT 'pt-BR';
+CREATE INDEX idx_entries_language ON entries(language);
+CREATE TABLE quiz_days_new (
+    day          TEXT NOT NULL,
+    language     TEXT NOT NULL,
+    completed_at TEXT NOT NULL,
+    PRIMARY KEY (day, language)
+);
+INSERT INTO quiz_days_new (day, language, completed_at)
+    SELECT day, 'es', completed_at FROM quiz_days;
+DROP TABLE quiz_days;
+ALTER TABLE quiz_days_new RENAME TO quiz_days;
+"""
+
+MIGRATIONS: dict[int, str] = {1: _V1, 2: _V2, 3: _V3}
 SCHEMA_VERSION = max(MIGRATIONS)
 
 
@@ -87,8 +105,28 @@ def connect(path: Path | str) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
     conn.create_function("unaccent", 1, unaccent, deterministic=True)
+    if str(path) != ":memory:":
+        backup_before_migrate(conn, Path(path))
     migrate(conn)
     return conn
+
+
+def backup_before_migrate(conn: sqlite3.Connection, path: Path) -> Path | None:
+    """Copy an existing database aside before its schema is upgraded. Never overwrites."""
+    current = conn.execute("PRAGMA user_version").fetchone()[0]
+    if current == 0 or current >= SCHEMA_VERSION:
+        return None
+    target = path.with_name(f"{path.stem}.v{current}.bak{path.suffix}")
+    n = 1
+    while target.exists():
+        target = path.with_name(f"{path.stem}.v{current}.bak.{n}{path.suffix}")
+        n += 1
+    dest = sqlite3.connect(str(target))
+    try:
+        conn.backup(dest)
+    finally:
+        dest.close()
+    return target
 
 
 def migrate(conn: sqlite3.Connection) -> None:

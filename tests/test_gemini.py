@@ -4,16 +4,17 @@ import pytest
 import requests
 
 from immersionvault.enrichment import gemini
+from immersionvault.languages import NATIVES, TARGETS
 
 GOOD = {
-    "meaning_pt": "legal, bacana",
+    "meaning": "legal, bacana",
     "grammar_notes": "adjetivo invariável",
     "part_of_speech": "Adjective",
     "register": "informal",
     "region": "Venezuela",
     "examples": [
-        {"sentence": "¡Qué chévere tu casa!", "translation_pt": "Que legal sua casa!"},
-        {"sentence": "La fiesta estuvo chévere.", "translation_pt": "A festa foi bacana."},
+        {"sentence": "¡Qué chévere tu casa!", "translation": "Que legal sua casa!"},
+        {"sentence": "La fiesta estuvo chévere.", "translation": "A festa foi bacana."},
     ],
 }
 
@@ -53,23 +54,33 @@ class FakeHttp:
 
 
 def call(http, **kw):
-    return gemini.enrich("chévere", "¡Qué chévere!", api_key="k", model="m", http=http, **kw)
+    return gemini.enrich("chévere", "¡Qué chévere!", api_key="k", model="m",
+                         target=TARGETS["es"], native=NATIVES["pt-BR"], http=http, **kw)
 
 
-def test_prompt_includes_term_and_sentence():
-    p = gemini.build_prompt("chévere", "¡Qué chévere!", "Spanish", "Brazilian Portuguese")
-    assert "chévere" in p and "¡Qué chévere!" in p and "Brazilian Portuguese" in p
+def test_prompt_includes_term_sentence_and_languages():
+    p = gemini.build_prompt("chévere", "¡Qué chévere!", TARGETS["es"], NATIVES["pt-BR"])
+    assert "chévere" in p and "¡Qué chévere!" in p
+    assert "native Brazilian Portuguese speaker learn Spanish" in p
+    assert TARGETS["es"].grammar_hint in p and "Spain, Mexico, Argentina" in p
 
 
 def test_prompt_without_sentence_asks_for_common_meaning():
-    p = gemini.build_prompt("chévere", None, "Spanish", "Brazilian Portuguese")
+    p = gemini.build_prompt("chévere", None, TARGETS["es"], NATIVES["pt-BR"])
     assert "No context sentence" in p
+
+
+def test_prompt_for_english_learner_writing_in_german():
+    p = gemini.build_prompt("give up", None, TARGETS["en"], NATIVES["de"])
+    assert "native German speaker learn English" in p
+    assert "phrasal verb" in p and "US, UK, Australia" in p
+    assert "written in German" in p and "Spanish" not in p
 
 
 def test_successful_enrichment_and_request_shape():
     http = FakeHttp(FakeResponse(200, body_for(GOOD)))
     result = call(http)
-    assert result.meaning_pt == "legal, bacana"
+    assert result.meaning == "legal, bacana"
     assert result.register == "informal"
     assert result.region == "Venezuela"
     assert result.examples[0] == ("¡Qué chévere tu casa!", "Que legal sua casa!")
@@ -81,7 +92,8 @@ def test_successful_enrichment_and_request_shape():
 
 def test_missing_key_raises_auth_error():
     with pytest.raises(gemini.AuthError):
-        gemini.enrich("x", None, api_key="", model="m", http=FakeHttp())
+        gemini.enrich("x", None, api_key="", model="m", target=TARGETS["es"],
+                      native=NATIVES["pt-BR"], http=FakeHttp())
 
 
 def test_429_raises_rate_limited():

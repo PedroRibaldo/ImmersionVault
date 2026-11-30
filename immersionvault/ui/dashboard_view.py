@@ -13,7 +13,7 @@ from matplotlib.figure import Figure  # noqa: E402
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget  # noqa: E402
 
 from immersionvault import dashboard_service  # noqa: E402
-from immersionvault.languages import LANGUAGE_NAMES  # noqa: E402
+from immersionvault.languages import target_name  # noqa: E402
 from immersionvault.ui.theme import (  # noqa: E402
     BORDER, MUTED as TEXT_MUTED, PAGE_MARGINS, RAISED, SURFACE, TEXT, page_header,
 )
@@ -79,9 +79,10 @@ def _chart(title: str) -> tuple[QFrame, Figure, FigureCanvasQTAgg]:
 
 
 class DashboardView(QWidget):
-    def __init__(self, conn: sqlite3.Connection):
+    def __init__(self, conn: sqlite3.Connection, *, language: str):
         super().__init__()
         self._conn = conn
+        self._language = language
         self.setStyleSheet(TILE_STYLE)
         self._growth = None
         self._hover = None
@@ -110,9 +111,12 @@ class DashboardView(QWidget):
         layout.addLayout(tiles)
         layout.addLayout(charts, 1)
 
+    def set_language(self, language: str) -> None:
+        self._language = language
+
     def refresh(self) -> None:
-        data = dashboard_service.load(self._conn, date.today())
-        by_lang = " · ".join(f"{LANGUAGE_NAMES.get(code, code)} {n}"
+        data = dashboard_service.load(self._conn, date.today(), language=self._language)
+        by_lang = " · ".join(f"{target_name(code)} {n}"
                              for code, n in data.words_by_language.items())
         self.tile_words.set(str(data.total_words), by_lang)
         self.tile_due.set(str(data.due_today),

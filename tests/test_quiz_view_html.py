@@ -4,7 +4,7 @@ from immersionvault.ui.theme import Glyph
 
 
 def card(mode, sentence="¡Qué chévere está!", translation=None, term="chévere"):
-    return QuizCard(entry_id=1, mode=mode, term=term, meaning_pt="legal <ok>", grammar_notes="adj",
+    return QuizCard(entry_id=1, mode=mode, term=term, meaning_native="legal <ok>", grammar_notes="adj",
                     sentence=sentence, sentence_translation=translation)
 
 

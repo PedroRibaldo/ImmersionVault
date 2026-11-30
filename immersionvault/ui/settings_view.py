@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
 
 from immersionvault.config import Settings
 from immersionvault.enrichment import gemini
-from immersionvault.languages import regions
+from immersionvault.languages import NATIVES, regions, target_name
 from immersionvault.ui.theme import (
     ACCENT, ERROR, MUTED, PAGE_MARGINS, Glyph, form_label, glyph_icon, label, make_form,
     page_header, section_title, with_help,
@@ -41,6 +41,7 @@ class SettingsView(QWidget):
         super().__init__()
         self._on_save = on_save
         self._settings = settings
+        self._language = settings.target_language
 
         # ---- Gemini ----
         gemini_card, form = _section("Gemini (meanings & examples)")
@@ -75,18 +76,22 @@ class SettingsView(QWidget):
                          "It works anywhere in Windows."))
 
         # ---- voice ----
-        voice_card, form = _section("Voice")
+        voice_card, form = _section("Languages & voice")
+        self.native = QComboBox()
+        for code, lang in NATIVES.items():
+            self.native.addItem(lang.name, code)
+        form.addRow(form_label("Your language"), with_help(
+            self.native, "Meanings, grammar notes and translations are written in this language. "
+                         "Existing cards keep theirs until you re-enrich them."))
+        self.voice_title = label("", "hint")
+        self.voice_title.setContentsMargins(0, 8, 0, 0)
+        form.addRow(form_label("Voice for"), self.voice_title)
         self.region = QComboBox()
-        for code, region in regions(settings.target_language):
-            self.region.addItem(region, code)
         self.gender = QComboBox()
         self.gender.addItem("Female", "female")
         self.gender.addItem("Male", "male")
         form.addRow(form_label("Default accent"), self.region)
         form.addRow(form_label("Default voice"), self.gender)
-        native = label("Brazilian Portuguese (pt-BR)")
-        native.setContentsMargins(0, 8, 0, 0)
-        form.addRow(form_label("Your language"), native)
 
         cards = [gemini_card, capture_card, voice_card]
 
@@ -145,8 +150,20 @@ class SettingsView(QWidget):
         self.api_key.setText(settings.gemini_api_key)
         self.model.setText(settings.gemini_model)
         self.hotkey.setKeySequence(QKeySequence(settings.hotkey))
-        self.region.setCurrentIndex(max(self.region.findData(settings.default_voice_region), 0))
-        self.gender.setCurrentIndex(max(self.gender.findData(settings.default_voice_gender), 0))
+        self.native.setCurrentIndex(max(self.native.findData(settings.native_language), 0))
+        self.set_language(settings.target_language)
+
+    def set_language(self, language: str) -> None:
+        """Show the voice settings of the active target language."""
+        self._language = language
+        self._settings = replace(self._settings, target_language=language)
+        self.voice_title.setText(target_name(language))
+        self.region.clear()
+        for code, region in regions(language):
+            self.region.addItem(region, code)
+        region, gender = self._settings.voice_pref(language)
+        self.region.setCurrentIndex(max(self.region.findData(region), 0))
+        self.gender.setCurrentIndex(max(self.gender.findData(gender), 0))
 
     def _collect(self) -> Settings:
         return replace(
@@ -154,9 +171,9 @@ class SettingsView(QWidget):
             gemini_api_key=self.api_key.text().strip(),
             gemini_model=self.model.text().strip() or Settings().gemini_model,
             hotkey=self.hotkey.keySequence().toString(QKeySequence.SequenceFormat.PortableText),
-            default_voice_region=self.region.currentData(),
-            default_voice_gender=self.gender.currentData(),
-        )
+            native_language=self.native.currentData(),
+        ).with_voice_pref(self._language, self.region.currentData(),
+                          self.gender.currentData())
 
     def _show_status(self, text: str, ok: bool | None) -> None:
         self.status.setText(text)

@@ -2,7 +2,7 @@ from immersionvault.srs.session import QuizCard, QuizSession
 
 
 def card(entry_id, mode="flashcard"):
-    return QuizCard(entry_id=entry_id, mode=mode, term=f"t{entry_id}", meaning_pt="m",
+    return QuizCard(entry_id=entry_id, mode=mode, term=f"t{entry_id}", meaning_native="m",
                     grammar_notes="", sentence=None, sentence_translation=None,
                     sentence_audio={}, term_audio={})
 

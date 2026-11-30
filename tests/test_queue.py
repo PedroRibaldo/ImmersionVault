@@ -9,7 +9,7 @@ from immersionvault.enrichment.queue import Outcome
 TODAY = date(2026, 12, 1)
 SETTINGS = Settings(gemini_api_key="k")
 RESULT = gemini.Enrichment(
-    meaning_pt="legal", grammar_notes="adj", part_of_speech="adjective",
+    meaning="legal", grammar_notes="adj", part_of_speech="adjective",
     register="informal", region="Spain",
     examples=[("Uno.", "Um."), ("Dos.", "Dois.")],
 )
@@ -49,7 +49,7 @@ def run(conn, eid, tmp_path, **kw):
 
 
 def test_success_enriches_and_creates_all_audio(conn, tmp_path):
-    eid = repo.add_entry(conn, language="es", term="chévere", context_sentence="¡Qué chévere!")
+    eid = repo.add_entry(conn, language="es", native_language="pt-BR", term="chévere", context_sentence="¡Qué chévere!")
     assert run(conn, eid, tmp_path) is Outcome.DONE
     e = repo.get_entry(conn, eid)
     assert e.status == "enriched"
@@ -60,7 +60,7 @@ def test_success_enriches_and_creates_all_audio(conn, tmp_path):
 
 
 def test_user_chosen_accent_is_kept(conn, tmp_path):
-    eid = repo.add_entry(conn, language="es", term="x", voice_region="es-AR")
+    eid = repo.add_entry(conn, language="es", native_language="pt-BR", term="x", voice_region="es-AR")
     run(conn, eid, tmp_path)
     assert repo.get_entry(conn, eid).voice_region == "es-AR"
 
@@ -71,7 +71,7 @@ def test_audio_uses_entry_voice(conn, tmp_path):
     def spy(text, voice, speed, out_dir):
         voices.append(voice)
         return fake_synth(text, voice, speed, out_dir)
-    eid = repo.add_entry(conn, language="es", term="x", voice_region="es-AR")
+    eid = repo.add_entry(conn, language="es", native_language="pt-BR", term="x", voice_region="es-AR")
     run(conn, eid, tmp_path, synth_fn=spy)
     assert set(voices) == {"es-AR-ElenaNeural"}
 
@@ -88,7 +88,7 @@ def always(exc):
 
 
 def test_rate_limit_on_all_models_keeps_pending_with_reason(conn, tmp_path):
-    eid = repo.add_entry(conn, language="es", term="x")
+    eid = repo.add_entry(conn, language="es", native_language="pt-BR", term="x")
     outcome = run(conn, eid, tmp_path, enrich_fn=always(gemini.RateLimited("429")))
     assert outcome is Outcome.RETRY_LATER
     e = repo.get_entry(conn, eid)
@@ -104,7 +104,7 @@ def test_busy_model_falls_back_to_next_model(conn, tmp_path):
         if len(calls) == 1:
             raise gemini.NetworkError("Gemini server error 503")
         return RESULT
-    eid = repo.add_entry(conn, language="es", term="x")
+    eid = repo.add_entry(conn, language="es", native_language="pt-BR", term="x")
     settings = Settings(gemini_api_key="k", gemini_model="busy-model")
     assert run(conn, eid, tmp_path, enrich_fn=flaky, settings=settings) is Outcome.DONE
     assert calls == ["busy-model", gemini.FALLBACK_MODELS[0]]
@@ -113,7 +113,7 @@ def test_busy_model_falls_back_to_next_model(conn, tmp_path):
 
 def test_all_models_tried_once_each_in_order(conn, tmp_path):
     fn = always(gemini.NetworkError("off"))
-    eid = repo.add_entry(conn, language="es", term="x")
+    eid = repo.add_entry(conn, language="es", native_language="pt-BR", term="x")
     run(conn, eid, tmp_path, enrich_fn=fn, settings=Settings(gemini_api_key="k", gemini_model="mine"))
     assert fn.models == ["mine", *gemini.FALLBACK_MODELS]
 
@@ -126,13 +126,13 @@ def test_unavailable_model_falls_back(conn, tmp_path):
         if model == "old-model":
             raise gemini.ModelUnavailable("404")
         return RESULT
-    eid = repo.add_entry(conn, language="es", term="x")
+    eid = repo.add_entry(conn, language="es", native_language="pt-BR", term="x")
     settings = Settings(gemini_api_key="k", gemini_model="old-model")
     assert run(conn, eid, tmp_path, enrich_fn=retired, settings=settings) is Outcome.DONE
 
 
 def test_missing_key_needs_key(conn, tmp_path):
-    eid = repo.add_entry(conn, language="es", term="x")
+    eid = repo.add_entry(conn, language="es", native_language="pt-BR", term="x")
     outcome = run(conn, eid, tmp_path, enrich_fn=always(gemini.AuthError("no key")))
     assert outcome is Outcome.NEEDS_KEY
     e = repo.get_entry(conn, eid)
@@ -140,14 +140,14 @@ def test_missing_key_needs_key(conn, tmp_path):
 
 
 def test_audio_is_generated_while_gemini_is_down(conn, tmp_path):
-    eid = repo.add_entry(conn, language="es", term="chévere", context_sentence="¡Qué chévere!")
+    eid = repo.add_entry(conn, language="es", native_language="pt-BR", term="chévere", context_sentence="¡Qué chévere!")
     run(conn, eid, tmp_path, enrich_fn=always(gemini.NetworkError("503")))
     kinds = sorted((a.kind, a.speed) for a in repo.get_audio(conn, eid))
     assert kinds == [("context", "normal"), ("context", "slow"), ("term", "normal"), ("term", "slow")]
 
 
 def test_audio_regenerated_when_gemini_picks_a_region(conn, tmp_path):
-    eid = repo.add_entry(conn, language="es", term="x")
+    eid = repo.add_entry(conn, language="es", native_language="pt-BR", term="x")
     run(conn, eid, tmp_path, enrich_fn=always(gemini.NetworkError("503")))  # default voice audio
     voices = []
 
@@ -160,13 +160,13 @@ def test_audio_regenerated_when_gemini_picks_a_region(conn, tmp_path):
 
 
 def test_invalid_once_then_ok(conn, tmp_path):
-    eid = repo.add_entry(conn, language="es", term="x")
+    eid = repo.add_entry(conn, language="es", native_language="pt-BR", term="x")
     outcome = run(conn, eid, tmp_path, enrich_fn=sequence(gemini.InvalidResponse("bad"), RESULT))
     assert outcome is Outcome.DONE
 
 
 def test_invalid_twice_marks_failed(conn, tmp_path):
-    eid = repo.add_entry(conn, language="es", term="x")
+    eid = repo.add_entry(conn, language="es", native_language="pt-BR", term="x")
     outcome = run(conn, eid, tmp_path, enrich_fn=sequence(
         gemini.InvalidResponse("bad"), gemini.InvalidResponse("bad again")))
     assert outcome is Outcome.FAILED
@@ -175,20 +175,20 @@ def test_invalid_twice_marks_failed(conn, tmp_path):
 
 
 def test_failed_entry_is_not_reprocessed(conn, tmp_path):
-    eid = repo.add_entry(conn, language="es", term="x")
+    eid = repo.add_entry(conn, language="es", native_language="pt-BR", term="x")
     repo.mark_failed(conn, eid, "x")
     assert run(conn, eid, tmp_path, enrich_fn=sequence()) is Outcome.FAILED
 
 
 def test_transient_note_cleared_after_success(conn, tmp_path):
-    eid = repo.add_entry(conn, language="es", term="x")
+    eid = repo.add_entry(conn, language="es", native_language="pt-BR", term="x")
     run(conn, eid, tmp_path, enrich_fn=always(gemini.NetworkError("503")))
     run(conn, eid, tmp_path)
     assert repo.get_entry(conn, eid).error_msg is None
 
 
 def test_tts_failure_keeps_text_and_retries_audio_later(conn, tmp_path):
-    eid = repo.add_entry(conn, language="es", term="x")
+    eid = repo.add_entry(conn, language="es", native_language="pt-BR", term="x")
     assert run(conn, eid, tmp_path, synth_fn=failing_synth) is Outcome.RETRY_LATER
     assert repo.get_entry(conn, eid).status == "enriched"
     assert repo.entries_needing_work(conn) == [eid]
@@ -204,3 +204,34 @@ def test_auto_tags_skip_neutral_and_missing_region():
 
 def test_backoff_schedule():
     assert [queue.next_delay_seconds(i) for i in range(7)] == [60, 120, 240, 480, 960, 1800, 1800]
+
+
+def test_audio_uses_per_language_voice_pref(conn, tmp_path):
+    voices = []
+
+    def spy(text, voice, speed, out_dir):
+        voices.append(voice)
+        return fake_synth(text, voice, speed, out_dir)
+    eid = repo.add_entry(conn, language="es", native_language="pt-BR", term="x")
+    settings = Settings(gemini_api_key="k").with_voice_pref("es", "es-CL", "male")
+    run(conn, eid, tmp_path, synth_fn=spy, settings=settings,
+        enrich_fn=always(gemini.NetworkError("503")))
+    assert set(voices) == {"es-CL-LorenzoNeural"}
+
+
+def test_prompt_uses_entry_languages_not_settings(conn, tmp_path):
+    seen = {}
+
+    def spy(*args, target, native, **kwargs):
+        seen["target"], seen["native"] = target.code, native.code
+        return RESULT
+    eid = repo.add_entry(conn, language="it", native_language="en", term="ciao")
+    settings = Settings(gemini_api_key="k", native_language="pt-BR", target_language="es")
+    run(conn, eid, tmp_path, enrich_fn=spy, settings=settings)
+    assert seen == {"target": "it", "native": "en"}
+
+
+def test_unsupported_target_language_fails(conn, tmp_path):
+    eid = repo.add_entry(conn, language="xx", native_language="pt-BR", term="?")
+    assert run(conn, eid, tmp_path, enrich_fn=sequence()) is Outcome.FAILED
+    assert "Unsupported target language" in repo.get_entry(conn, eid).error_msg

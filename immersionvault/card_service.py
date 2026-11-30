@@ -11,7 +11,7 @@ from immersionvault.db import repo
 class ExampleEdit:
     id: int
     sentence: str
-    translation_pt: str
+    translation_native: str
 
 
 @dataclass(frozen=True)
@@ -19,7 +19,7 @@ class CardEdits:
     term: str
     context_sentence: str | None
     source: str | None
-    meaning_pt: str | None
+    meaning_native: str | None
     grammar_notes: str | None
     voice_region: str | None
     manual_tags: list[str]
@@ -52,14 +52,20 @@ def save_card(conn: sqlite3.Connection, entry_id: int, edits: CardEdits) -> bool
 
     repo.update_entry_fields(
         conn, entry_id, term=edits.term, context_sentence=edits.context_sentence,
-        source=edits.source, meaning_pt=edits.meaning_pt, grammar_notes=edits.grammar_notes,
+        source=edits.source, meaning_native=edits.meaning_native, grammar_notes=edits.grammar_notes,
         voice_region=edits.voice_region,
     )
     for ex in edits.examples:
-        repo.update_example(conn, ex.id, ex.sentence, ex.translation_pt)
+        repo.update_example(conn, ex.id, ex.sentence, ex.translation_native)
     repo.set_manual_tags(conn, entry_id, edits.manual_tags)
 
     if old.context_sentence is None and edits.context_sentence:
         repo.set_pending(conn, entry_id)
         needs_work = True
     return needs_work
+
+
+def reenrich_in(conn: sqlite3.Connection, entry_id: int, native_language: str) -> None:
+    """Ask Gemini again, writing the meaning and translations in `native_language`."""
+    repo.set_native_language(conn, entry_id, native_language)
+    repo.set_pending(conn, entry_id)

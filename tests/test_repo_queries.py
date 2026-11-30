@@ -7,10 +7,10 @@ TODAY = date(2026, 12, 1)
 
 
 def make(conn, term, *, sentence=None, tags=(), enrich=True, examples=None, meaning="m"):
-    eid = repo.add_entry(conn, language="es", term=term, context_sentence=sentence, manual_tags=tags)
+    eid = repo.add_entry(conn, language="es", native_language="pt-BR", term=term, context_sentence=sentence, manual_tags=tags)
     if enrich:
         repo.apply_enrichment(
-            conn, eid, meaning_pt=meaning, grammar_notes="",
+            conn, eid, meaning_native=meaning, grammar_notes="",
             examples=examples or [("Uno.", "Um."), ("Dos.", "Dois.")],
             auto_tags=[], voice_region_if_unset=None, today=TODAY,
         )
@@ -52,7 +52,7 @@ def test_reenrichment_drops_example_audio(conn):
     ex = repo.get_entry(conn, eid).examples[0]
     repo.add_audio(conn, eid, "example", ex.id, "normal", "1.mp3")
     repo.add_audio(conn, eid, "term", None, "normal", "t.mp3")
-    repo.apply_enrichment(conn, eid, meaning_pt="m", grammar_notes="", examples=[("A.", "a"), ("B.", "b")],
+    repo.apply_enrichment(conn, eid, meaning_native="m", grammar_notes="", examples=[("A.", "a"), ("B.", "b")],
                           auto_tags=[], voice_region_if_unset=None, today=TODAY)
     assert [a.kind for a in repo.get_audio(conn, eid)] == ["term"]
 

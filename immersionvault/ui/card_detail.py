@@ -16,7 +16,7 @@ from immersionvault import card_service
 from immersionvault.audio import AudioPlayer
 from immersionvault.card_service import CardEdits, ExampleEdit
 from immersionvault.db import repo
-from immersionvault.languages import regions
+from immersionvault.languages import native_name, regions
 from immersionvault.srs.scheduler import is_mastered
 from immersionvault.text_utils import parse_tags
 from immersionvault.ui.library_view import BOX_LABELS, added_text
@@ -39,12 +39,14 @@ def review_text(srs) -> str:
 
 class CardDetailDialog(QDialog):
     def __init__(self, conn: sqlite3.Connection, entry_id: int, audio_dir: Path,
-                 player: AudioPlayer, on_changed: Callable[[bool], None], parent=None):
+                 player: AudioPlayer, on_changed: Callable[[bool], None], *,
+                 current_native: str, parent=None):
         super().__init__(parent)
         self._conn = conn
         self._entry_id = entry_id
         self._player = player
         self._on_changed = on_changed
+        self._current_native = current_native
         self._dirty = False
         entry = repo.get_entry(conn, entry_id)
         self.setWindowTitle(f"Card: {entry.term}")
@@ -82,9 +84,9 @@ class CardDetailDialog(QDialog):
         content.addSpacing(8)
         content.addWidget(section_title("Meaning"))
         form = make_form()
-        self.meaning = QPlainTextEdit(entry.meaning_pt or "")
+        self.meaning = QPlainTextEdit(entry.meaning_native or "")
         self.meaning.setFixedHeight(60)
-        form.addRow(form_label("Portuguese"), self.meaning)
+        form.addRow(form_label(native_name(entry.native_language)), self.meaning)
         self.notes = QPlainTextEdit(entry.grammar_notes or "")
         self.notes.setFixedHeight(60)
         form.addRow(form_label("Grammar notes"), self.notes)
@@ -98,7 +100,7 @@ class CardDetailDialog(QDialog):
             form = make_form()
             for ex in entry.examples:
                 sentence = QLineEdit(ex.sentence)
-                translation = QLineEdit(ex.translation_pt)
+                translation = QLineEdit(ex.translation_native)
                 translation.setPlaceholderText("Translation")
                 pair = QWidget()
                 pair_layout = QVBoxLayout(pair)
@@ -146,6 +148,13 @@ class CardDetailDialog(QDialog):
         reenrich = QPushButton("Re-enrich")
         reenrich.setToolTip("Ask Gemini again for meaning, notes and examples")
         reenrich.clicked.connect(self._reenrich)
+        switch_native = None
+        if entry.native_language != current_native:
+            switch_native = QPushButton(f"Re-enrich in {native_name(current_native)}")
+            switch_native.setToolTip(
+                f"This card is explained in {native_name(entry.native_language)}. "
+                f"Ask Gemini again in {native_name(current_native)}.")
+            switch_native.clicked.connect(self._reenrich_in_current_native)
         close = QPushButton("Close")
         close.clicked.connect(self.reject)
         save = QPushButton("Save")
@@ -159,6 +168,8 @@ class CardDetailDialog(QDialog):
         buttons.addSpacing(12)
         buttons.addWidget(reset)
         buttons.addWidget(reenrich)
+        if switch_native is not None:
+            buttons.addWidget(switch_native)
         buttons.addStretch(1)
         buttons.addWidget(close)
         buttons.addWidget(save)
@@ -249,7 +260,7 @@ class CardDetailDialog(QDialog):
             term=term,
             context_sentence=self.sentence.text().strip() or None,
             source=self.source.text().strip() or None,
-            meaning_pt=self.meaning.toPlainText().strip() or None,
+            meaning_native=self.meaning.toPlainText().strip() or None,
             grammar_notes=self.notes.toPlainText().strip() or None,
             voice_region=self.accent.currentData(),
             manual_tags=parse_tags(self.tags.text()),
@@ -265,6 +276,15 @@ class CardDetailDialog(QDialog):
                              "including any edits you made to them.", "Re-enrich"):
             return
         repo.set_pending(self._conn, self._entry_id)
+        self._on_changed(True)
+        self.accept()
+
+    def _reenrich_in_current_native(self) -> None:
+        name = native_name(self._current_native)
+        if not self._confirm(f"Ask Gemini again in {name}? The meaning, notes and examples "
+                             "will be replaced.", "Re-enrich"):
+            return
+        card_service.reenrich_in(self._conn, self._entry_id, self._current_native)
         self._on_changed(True)
         self.accept()
 

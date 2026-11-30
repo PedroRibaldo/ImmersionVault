@@ -57,3 +57,34 @@ def test_find_term_spans_whole_words_only():
 def test_highlight_html_escapes_and_wraps():
     html = highlight_html("<b>¡Qué chévere!</b>", "chevere", "#abc")
     assert html == '&lt;b&gt;¡Qué <span style="color:#abc; font-weight:600">chévere</span>!&lt;/b&gt;'
+
+
+from immersionvault.text_utils import find_term_spans, like_pattern, unaccent  # noqa: E402
+
+
+def test_unaccent_folds_curly_apostrophes():
+    assert unaccent("l’acqua") == "l'acqua"
+    assert unaccent("don‘t") == "don't"
+    assert unaccent("cʼè") == "c'e"
+
+
+def test_italian_elision_matches():
+    assert find_term_spans("Bevo l’acqua fresca.", "l'acqua") == [(5, 12)]
+    assert find_term_spans("Bevo l'acqua fresca.", "acqua") == [(7, 12)]
+    assert find_term_spans("È la fine dell’anno.", "dell'anno") == [(10, 19)]
+    assert find_term_spans("Qui c’è il sole.", "c'è") == [(4, 7)]
+
+
+def test_italian_accented_endings_match_without_accents():
+    assert find_term_spans("Non so perché.", "perche") == [(7, 13)]
+    assert find_term_spans("Una città bella.", "città") == [(4, 9)]
+
+
+def test_english_contractions_and_hyphens():
+    assert find_term_spans("I don’t know.", "don't") == [(2, 7)]
+    assert find_term_spans("A well-known fact.", "well-known") == [(2, 12)]
+    assert find_term_spans("A well-known fact.", "known") == [(7, 12)]
+
+
+def test_like_pattern_folds_apostrophes():
+    assert like_pattern("l’acqua") == "%l'acqua%"

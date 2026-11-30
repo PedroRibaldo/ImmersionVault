@@ -4,9 +4,10 @@ from __future__ import annotations
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QCloseEvent
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QListWidget, QMainWindow, QStackedWidget, QVBoxLayout, QWidget,
+    QComboBox, QFrame, QHBoxLayout, QLabel, QListWidget, QMainWindow, QStackedWidget, QVBoxLayout, QWidget,
 )
 
+from immersionvault.languages import TARGETS
 from immersionvault.ui.theme import ACCENT, TEXT, Glyph, glyph_icon, label, make_app_icon
 
 NAV_GLYPHS = {
@@ -19,6 +20,7 @@ NAV_GLYPHS = {
 
 class MainWindow(QMainWindow):
     page_changed = Signal(str)
+    language_changed = Signal(str)
 
     def __init__(self, pages: list[tuple[str, str, QWidget]]):
         """pages: (key, sidebar label, widget) in sidebar order."""
@@ -43,6 +45,15 @@ class MainWindow(QMainWindow):
             self._stack.addWidget(widget)
         self._nav.currentRowChanged.connect(self._on_row_changed)
         self._nav.setCurrentRow(0)
+
+        self.language_combo = QComboBox()
+        self.language_combo.setObjectName("languageSwitcher")
+        self.language_combo.setToolTip("The language you're studying now. Capture, Quiz, "
+                                       "Library and Progress follow it.")
+        for code, lang in TARGETS.items():
+            self.language_combo.addItem(lang.name, code)
+        self.language_combo.currentIndexChanged.connect(
+            lambda _i: self.language_changed.emit(self.language_combo.currentData()))
 
         central = QWidget()
         layout = QHBoxLayout(central)
@@ -80,6 +91,10 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(0, 0, 0, 14)
         layout.setSpacing(0)
         layout.addLayout(brand)
+        switcher = QHBoxLayout()
+        switcher.setContentsMargins(12, 0, 12, 12)
+        switcher.addWidget(self.language_combo)
+        layout.addLayout(switcher)
         layout.addWidget(self._nav, 1)
         footer = QHBoxLayout()
         footer.setContentsMargins(12, 0, 12, 0)
@@ -100,6 +115,11 @@ class MainWindow(QMainWindow):
 
     def set_nav_label(self, key: str, text: str) -> None:
         self._nav.item(self._keys.index(key)).setText(text)
+
+    def set_language(self, code: str) -> None:
+        self.language_combo.blockSignals(True)
+        self.language_combo.setCurrentIndex(max(self.language_combo.findData(code), 0))
+        self.language_combo.blockSignals(False)
 
     def set_capture_hotkey(self, hotkey: str) -> None:
         self._hotkey_label.setText(hotkey)
