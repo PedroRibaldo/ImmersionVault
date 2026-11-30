@@ -1,4 +1,5 @@
-﻿PySide6>=6.8
+PySide6>=6.8
 requests>=2.32
 edge-tts>=7.0
+matplotlib>=3.9
 pytest>=8.0

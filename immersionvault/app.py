@@ -17,6 +17,7 @@ from immersionvault.db import repo, schema
 from immersionvault.enrichment.worker import EnrichmentWorker
 from immersionvault.hotkey import GlobalHotkey, HotkeyError, parse_hotkey
 from immersionvault.ui.capture_window import CaptureData, CaptureWindow
+from immersionvault.ui.dashboard_view import DashboardView
 from immersionvault.ui.card_detail import CardDetailDialog
 from immersionvault.ui.library_view import LibraryView
 from immersionvault.ui.main_window import MainWindow
@@ -44,11 +45,13 @@ class AppController(QObject):
         self._key_warning_shown = False
 
         self.library = LibraryView(self._conn, on_open_card=self.open_card, on_retry=self._retry_entry)
-        self.settings_view = SettingsView(self._settings, on_save=self._apply_settings)
+        self.settings_view = SettingsView(self._settings, on_save=self._apply_settings, data_dir=base_dir)
+        self.dashboard = DashboardView(self._conn)
         self.quiz = QuizView(self._conn, self._audio_dir, self._player, on_progress=self._on_quiz_progress)
         self.window = MainWindow([
             ("quiz", "Quiz", self.quiz),
             ("library", "Library", self.library),
+            ("dashboard", "Dashboard", self.dashboard),
             ("settings", "Settings", self.settings_view),
         ])
         self.window.page_changed.connect(self._on_page_changed)
@@ -134,6 +137,7 @@ class AppController(QObject):
     def _on_entry_changed(self, _entry_id: int) -> None:
         self.library.schedule_refresh()
         self._refresh_due()
+        self._refresh_dashboard_if_visible()
 
     # ---------- quiz ----------
 
@@ -141,6 +145,11 @@ class AppController(QObject):
         due = repo.count_due(self._conn, date.today())
         self.window.set_nav_label("quiz", f"Quiz ({due})" if due else "Quiz")
         self.quiz.refresh()  # no-op while a session is running
+        self._refresh_dashboard_if_visible()
+
+    def _refresh_dashboard_if_visible(self) -> None:
+        if self.window.isVisible() and self.window.current_page() == "dashboard":
+            self.dashboard.refresh()
 
     def _on_quiz_progress(self) -> None:
         self.library.schedule_refresh()
@@ -150,6 +159,8 @@ class AppController(QObject):
     def _on_page_changed(self, key: str) -> None:
         if key == "quiz":
             self.quiz.setFocus()
+        elif key == "dashboard":
+            self.dashboard.refresh()
 
     @Slot(int, str)
     def _on_entry_enriched(self, _entry_id: int, term: str) -> None:

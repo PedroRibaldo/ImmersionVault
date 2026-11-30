@@ -209,7 +209,8 @@ class QuizView(QWidget):
             self.start_detail.setText(f"About {minutes} min · self-graded · missed cards come back "
                                       "at the end of the session")
         else:
-            repo.mark_quiz_day_completed(self._conn, self._today)
+            if repo.count_scheduled(self._conn):  # an empty vault doesn't earn streak days
+                repo.mark_quiz_day_completed(self._conn, self._today)
             self.start_title.setText("Nothing due right now 🎉")
             self.start_detail.setText("Capture new words while you watch: Ctrl+Shift+Space")
         self.start_button.setEnabled(bool(due))

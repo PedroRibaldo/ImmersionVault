@@ -62,3 +62,11 @@ def test_mark_quiz_day_completed_is_idempotent(conn):
     repo.mark_quiz_day_completed(conn, TODAY)
     assert repo.quiz_day_completed(conn, TODAY)
     assert not repo.quiz_day_completed(conn, TODAY + timedelta(days=1))
+
+
+def test_count_scheduled_only_enriched_cards(conn):
+    assert repo.count_scheduled(conn) == 0
+    make(conn, "a")
+    pending = make(conn, "b", enrich=False)
+    repo.reset_srs(conn, pending, TODAY)
+    assert repo.count_scheduled(conn) == 1

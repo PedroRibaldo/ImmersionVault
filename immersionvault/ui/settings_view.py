@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QKeySequence
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QApplication, QComboBox, QFormLayout, QHBoxLayout, QKeySequenceEdit, QLabel,
     QLineEdit, QPushButton, QVBoxLayout, QWidget,
@@ -18,7 +19,8 @@ from immersionvault.ui.theme import ACCENT, ERROR
 
 
 class SettingsView(QWidget):
-    def __init__(self, settings: Settings, on_save: Callable[[Settings], str | None]):
+    def __init__(self, settings: Settings, on_save: Callable[[Settings], str | None],
+                 data_dir: Path | None = None):
         super().__init__()
         self._on_save = on_save
         self._settings = settings
@@ -57,6 +59,17 @@ class SettingsView(QWidget):
         form.addRow("Default accent", self.region)
         form.addRow("Default voice", self.gender)
         form.addRow("Native language", QLabel("Brazilian Portuguese (pt-BR)"))
+        if data_dir is not None:
+            folder = QLabel(str(data_dir))
+            folder.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            open_folder = QPushButton("Open folder")
+            open_folder.clicked.connect(
+                lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(data_dir))))
+            folder_row = QHBoxLayout()
+            folder_row.addWidget(folder, 1)
+            folder_row.addWidget(open_folder)
+            form.addRow("Data folder", folder_row)
+            form.addRow("", QLabel("Back up vocab.db and the audio folder from here."))
 
         self.status = QLabel()
         save = QPushButton("Save settings")

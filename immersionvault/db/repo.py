@@ -424,3 +424,50 @@ def quiz_day_completed(conn: sqlite3.Connection, day: date) -> bool:
     return conn.execute(
         "SELECT 1 FROM quiz_days WHERE day = ?", (day.isoformat(),)
     ).fetchone() is not None
+
+
+# ---------- dashboard ----------
+
+def words_per_language(conn: sqlite3.Connection) -> dict[str, int]:
+    return {r[0]: r[1] for r in conn.execute(
+        "SELECT language, COUNT(*) FROM entries GROUP BY language ORDER BY language")}
+
+
+def created_dates(conn: sqlite3.Connection) -> dict[int, date]:
+    return {r[0]: date.fromisoformat(r[1][:10])
+            for r in conn.execute("SELECT id, created_at FROM entries")}
+
+
+def first_attempt_answers(conn: sqlite3.Connection) -> list[tuple[int, date, bool]]:
+    return [(r[0], date.fromisoformat(r[1][:10]), bool(r[2])) for r in conn.execute(
+        "SELECT entry_id, reviewed_at, correct FROM reviews WHERE first_attempt = 1 "
+        "ORDER BY reviewed_at, id")]
+
+
+def first_try_counts(conn: sqlite3.Connection, since: date) -> tuple[int, int]:
+    """(correct, total) first attempts reviewed on or after `since`."""
+    row = conn.execute(
+        "SELECT COALESCE(SUM(correct), 0), COUNT(*) FROM reviews "
+        "WHERE first_attempt = 1 AND reviewed_at >= ?",
+        (since.isoformat(),),
+    ).fetchone()
+    return row[0], row[1]
+
+
+def completed_quiz_days(conn: sqlite3.Connection) -> set[date]:
+    return {date.fromisoformat(r[0]) for r in conn.execute("SELECT day FROM quiz_days")}
+
+
+def srs_box_rows(conn: sqlite3.Connection) -> list[tuple[int, int]]:
+    """(box, weekly_streak) for every scheduled, enriched card."""
+    return [(r[0], r[1]) for r in conn.execute(
+        "SELECT s.box, s.weekly_streak FROM srs_state s JOIN entries e ON e.id = s.entry_id "
+        "WHERE e.status = 'enriched'")]
+
+
+def count_scheduled(conn: sqlite3.Connection) -> int:
+    """Enriched cards that are in the review schedule at all."""
+    return conn.execute(
+        "SELECT COUNT(*) FROM srs_state s JOIN entries e ON e.id = s.entry_id "
+        "WHERE e.status = 'enriched'"
+    ).fetchone()[0]
