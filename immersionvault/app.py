@@ -56,6 +56,7 @@ class AppController(QObject):
         ])
         self.window.page_changed.connect(self._on_page_changed)
         self.capture = CaptureWindow(on_save=self._save_capture)
+        self._show_hotkey_hints()
 
         self._setup_tray()
         self._setup_worker()
@@ -218,6 +219,13 @@ class AppController(QObject):
         self._settings = new
         config.save_settings(self._settings_file, new)
         self.settings_changed.emit(new)
+        self._show_hotkey_hints()
+
+    def _show_hotkey_hints(self) -> None:
+        hotkey = self._settings.hotkey
+        self.window.set_capture_hotkey(hotkey)
+        self.library.set_capture_hotkey(hotkey)
+        self.quiz.set_capture_hotkey(hotkey)
 
     def _apply_settings(self, new: Settings) -> str | None:
         try:

@@ -6,11 +6,12 @@ from typing import Callable
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCursor, QGuiApplication, QKeySequence, QShortcut
-from PySide6.QtWidgets import QComboBox, QLabel, QLineEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
 from immersionvault.languages import region_label, regions
 from immersionvault.text_utils import clipboard_prefill, parse_tags
-from immersionvault.ui.theme import ERROR
+from immersionvault.ui.quiz_view import key_legend_html
+from immersionvault.ui.theme import label, set_invalid
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,19 @@ class CaptureData:
     voice_region: str | None
 
 
+def _field(caption: str, widget: QWidget) -> QWidget:
+    """A small caption above its input, so prefilled fields stay identifiable."""
+    box = QWidget()
+    layout = QVBoxLayout(box)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(4)
+    caption_label = label(caption, "fieldLabel")
+    caption_label.setBuddy(widget)
+    layout.addWidget(caption_label)
+    layout.addWidget(widget)
+    return box
+
+
 class CaptureWindow(QWidget):
     def __init__(self, on_save: Callable[[CaptureData], None]):
         super().__init__(
@@ -31,22 +45,40 @@ class CaptureWindow(QWidget):
         self._on_save = on_save
         self.setObjectName("captureWindow")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setFixedWidth(480)
+        self.setFixedWidth(520)
 
-        title = QLabel("Capture")
-        title.setObjectName("captureTitle")
-        self.term = QLineEdit(placeholderText="Word or expression (required)")
-        self.sentence = QLineEdit(placeholderText="Sentence where you found it (optional)")
-        self.source = QLineEdit(placeholderText="Source, e.g. show + timestamp (optional)")
-        self.tags = QLineEdit(placeholderText="Tags, comma-separated (optional)")
+        self.term = QLineEdit(placeholderText="The word or expression you just heard")
+        self.term.setObjectName("termInput")
+        self.term.textEdited.connect(self._clear_error)
+        self.error = label("Type the word or expression first.", "errorText")
+        self.error.setVisible(False)
+        self.sentence = QLineEdit(placeholderText="The sentence where you found it")
+        self.source = QLineEdit(placeholderText="e.g. show + timestamp")
+        self.tags = QLineEdit(placeholderText="e.g. slang, food")
         self.accent = QComboBox()
-        hint = QLabel("Enter to save  ·  Esc to cancel")
-        hint.setObjectName("hint")
+
+        title_row = QHBoxLayout()
+        title_row.addWidget(label("Capture a word", "captureTitle"))
+        title_row.addStretch(1)
+        hint = label("", "hint")
+        hint.setText(key_legend_html([("Enter", "save"), ("Esc", "cancel")]))
+        title_row.addWidget(hint)
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(10)
+        grid.addWidget(_field("Sentence  (optional)", self.sentence), 0, 0, 1, 2)
+        grid.addWidget(_field("Source  (optional)", self.source), 1, 0)
+        grid.addWidget(_field("Tags  (optional)", self.tags), 1, 1)
+        grid.addWidget(_field("Voice accent", self.accent), 2, 0, 1, 2)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 14, 16, 14)
-        for widget in (title, self.term, self.sentence, self.source, self.tags, self.accent, hint):
-            layout.addWidget(widget)
+        layout.setContentsMargins(20, 16, 20, 18)
+        layout.setSpacing(10)
+        layout.addLayout(title_row)
+        layout.addWidget(_field("Word or expression", self.term))
+        layout.addWidget(self.error)
+        layout.addLayout(grid)
 
         for edit in (self.term, self.sentence, self.source, self.tags):
             edit.returnPressed.connect(self._save)
@@ -54,14 +86,14 @@ class CaptureWindow(QWidget):
 
     def open(self, clipboard_text: str, last_source: str, language: str, default_region: str) -> None:
         self.term.clear()
-        self.term.setStyleSheet("")
+        self._clear_error()
         self.sentence.setText(clipboard_prefill(clipboard_text))
         self.source.setText(last_source)
         self.tags.clear()
         self.accent.clear()
-        self.accent.addItem(f"Default accent ({region_label(language, default_region)})", None)
-        for code, label in regions(language):
-            self.accent.addItem(label, code)
+        self.accent.addItem(f"Default ({region_label(language, default_region)})", None)
+        for code, region in regions(language):
+            self.accent.addItem(region, code)
 
         self.adjustSize()
         screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
@@ -72,10 +104,18 @@ class CaptureWindow(QWidget):
         self.activateWindow()
         self.term.setFocus()
 
+    def _clear_error(self, *_args) -> None:
+        set_invalid(self.term, False)
+        if self.error.isVisible():
+            self.error.setVisible(False)
+            self.adjustSize()
+
     def _save(self) -> None:
         term = self.term.text().strip()
         if not term:
-            self.term.setStyleSheet(f"border: 1px solid {ERROR};")
+            set_invalid(self.term, True)
+            self.error.setVisible(True)
+            self.adjustSize()
             self.term.setFocus()
             return
         self._on_save(CaptureData(

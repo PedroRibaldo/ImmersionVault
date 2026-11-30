@@ -10,7 +10,7 @@ from typing import Callable
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QHBoxLayout, QLabel, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
+    QFrame, QHBoxLayout, QLabel, QProgressBar, QPushButton, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from immersionvault import quiz_service
@@ -18,15 +18,17 @@ from immersionvault.audio import AudioPlayer
 from immersionvault.db import repo
 from immersionvault.srs.session import QuizCard, QuizSession
 from immersionvault.text_utils import find_term_spans, highlight_html
-from immersionvault.ui.theme import ACCENT
+from immersionvault.ui.theme import (
+    ACCENT, BORDER_STRONG, MUTED, SURFACE_2, TEXT, Glyph, glyph_html, glyph_icon, label,
+)
 
-MUTED = "#8b929c"
 SECONDS_PER_CARD = 12
+CARD_MAX_WIDTH = 760
 
 MODE_INFO = {
-    "listen": ("🎧  LISTEN", "Listen, then recall what it means."),
-    "context": ("📖  CONTEXT", "What does the highlighted word mean here?"),
-    "flashcard": ("🃏  FLASHCARD", "What does this mean?"),
+    "listen": ("LISTEN", "Listen, then recall what it means."),
+    "context": ("CONTEXT", "What does the highlighted word mean here?"),
+    "flashcard": ("FLASHCARD", "What does this mean?"),
 }
 
 
@@ -34,12 +36,22 @@ def _esc(text: str) -> str:
     return html.escape(text, quote=False)
 
 
+def _kbd(key: str) -> str:
+    return (f'<span style="background:{SURFACE_2}; color:{TEXT}; border:1px solid {BORDER_STRONG};">'
+            f"&nbsp;{_esc(key)}&nbsp;</span>")
+
+
+def key_legend_html(items: list[tuple[str, str]]) -> str:
+    """Keyboard legend: [("Space", "show answer"), ...] -> rich text."""
+    return "&nbsp;&nbsp;&nbsp;&nbsp;".join(f"{_kbd(key)}&nbsp;{_esc(action)}" for key, action in items)
+
+
 def prompt_html(card: QuizCard) -> str:
     """The question side of a card. Listen mode shows no text at all."""
     if card.mode == "listen":
-        return '<div style="font-size:42pt">🔊</div>'
+        return f"<div>{glyph_html(Glyph.VOLUME, ACCENT, 40)}</div>"
     if card.mode == "context" and card.sentence:
-        body = f'<div style="font-size:20pt">{highlight_html(card.sentence, card.term, ACCENT)}</div>'
+        body = f'<div style="font-size:21pt">{highlight_html(card.sentence, card.term, ACCENT)}</div>'
         if not find_term_spans(card.sentence, card.term):
             body += f'<div style="color:{MUTED}; font-size:11pt">focus: {_esc(card.term)}</div>'
         return body
@@ -50,37 +62,54 @@ def answer_html(card: QuizCard) -> str:
     """The revealed side: term, meaning, notes, and the sentence with its translation."""
     parts = [
         f'<div style="font-size:22pt; font-weight:600; color:{ACCENT}">{_esc(card.term)}</div>',
-        f'<div style="font-size:15pt; margin-top:6px">{_esc(card.meaning_pt)}</div>',
+        f'<div style="font-size:16pt; margin-top:6px">{_esc(card.meaning_pt)}</div>',
     ]
     if card.grammar_notes:
-        parts.append(f'<div style="color:{MUTED}; font-size:10pt; margin-top:4px">'
+        parts.append(f'<div style="color:{MUTED}; font-size:10pt; margin-top:6px">'
                      f"{_esc(card.grammar_notes)}</div>")
     if card.sentence:
-        parts.append(f'<div style="font-size:13pt; margin-top:14px">'
+        parts.append(f'<div style="font-size:13pt; margin-top:18px">'
                      f"{highlight_html(card.sentence, card.term, ACCENT)}</div>")
         if card.sentence_translation:
-            parts.append(f'<div style="color:{MUTED}; font-style:italic">'
+            parts.append(f'<div style="color:{MUTED}; font-style:italic; margin-top:2px">'
                          f"{_esc(card.sentence_translation)}</div>")
     return "".join(parts)
 
 
-def _button(text: str, slot, primary: bool = False) -> QPushButton:
+def _button(text: str, slot, primary: bool = False, glyph: str | None = None) -> QPushButton:
     button = QPushButton(text)
     button.setFocusPolicy(Qt.FocusPolicy.NoFocus)  # Space/arrows must reach the shortcuts
+    button.setCursor(Qt.CursorShape.PointingHandCursor)
     if primary:
         button.setObjectName("primary")
+    if glyph:
+        button.setIcon(glyph_icon(glyph, TEXT, size=16))
     button.clicked.connect(slot)
     return button
 
 
-def _rich_label(font_pt: int | None = None) -> QLabel:
-    label = QLabel()
-    label.setTextFormat(Qt.TextFormat.RichText)
-    label.setWordWrap(True)
-    label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+def _rich_label(font_pt: float | None = None, color: str | None = None) -> QLabel:
+    widget = QLabel()
+    widget.setTextFormat(Qt.TextFormat.RichText)
+    widget.setWordWrap(True)
+    widget.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    style = []
     if font_pt:
-        label.setStyleSheet(f"font-size: {font_pt}pt;")
-    return label
+        style.append(f"font-size: {font_pt}pt;")
+    if color:
+        style.append(f"color: {color};")
+    if style:
+        widget.setStyleSheet(" ".join(style))
+    return widget
+
+
+def _centered(widget: QWidget, max_width: int = CARD_MAX_WIDTH) -> QHBoxLayout:
+    widget.setMaximumWidth(max_width)
+    row = QHBoxLayout()
+    row.addStretch(1)
+    row.addWidget(widget, 100)
+    row.addStretch(1)
+    return row
 
 
 class QuizView(QWidget):
@@ -94,6 +123,7 @@ class QuizView(QWidget):
         self._session: QuizSession | None = None
         self._today = date.today()
         self._revealed = False
+        self._hotkey = "Ctrl+Shift+Space"
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
         self._pages = QStackedWidget()
@@ -101,7 +131,7 @@ class QuizView(QWidget):
         self._pages.addWidget(self._build_card_page())
         self._pages.addWidget(self._build_finish_page())
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(40, 30, 40, 30)
+        layout.setContentsMargins(40, 26, 40, 22)
         layout.addWidget(self._pages)
 
         for key, slot in (("Space", self._on_space), ("Right", lambda: self._answer(True)),
@@ -115,80 +145,121 @@ class QuizView(QWidget):
 
     def _build_start_page(self) -> QWidget:
         page = QWidget()
-        self.start_title = _rich_label(26)
-        self.start_detail = _rich_label(11)
-        self.start_detail.setStyleSheet(f"color: {MUTED}; font-size: 11pt;")
-        self.start_button = _button("Start quiz  (Enter)", self._start, primary=True)
-        self.start_button.setMinimumWidth(220)
+        self.start_icon = _rich_label()
+        self.start_title = _rich_label(24)
+        self.start_detail = _rich_label(11, MUTED)
+        self.start_button = _button("Start quiz", self._start, primary=True)
+        self.start_button.setMinimumSize(220, 40)
+        self.start_hint = _rich_label(9, MUTED)
         layout = QVBoxLayout(page)
         layout.addStretch(1)
+        layout.addWidget(self.start_icon)
+        layout.addSpacing(8)
         layout.addWidget(self.start_title)
+        layout.addSpacing(4)
         layout.addWidget(self.start_detail)
-        layout.addSpacing(18)
+        layout.addSpacing(22)
         layout.addWidget(self.start_button, 0, Qt.AlignmentFlag.AlignCenter)
+        layout.addSpacing(8)
+        layout.addWidget(self.start_hint)
         layout.addStretch(2)
         return page
 
     def _build_card_page(self) -> QWidget:
         page = QWidget()
-        self.progress = QLabel()
-        self.progress.setStyleSheet(f"color: {MUTED};")
-        self.mode_label = QLabel()
-        self.mode_label.setStyleSheet(f"color: {ACCENT}; font-weight: 600; letter-spacing: 1px;")
-        self.instruction = QLabel()
-        self.instruction.setStyleSheet(f"color: {MUTED};")
+        self.mode_label = label("", "pill")
+        self.instruction = label("", "pageSubtitle")
+        self.progress = label("", "hint")
         top = QHBoxLayout()
+        top.setSpacing(12)
         top.addWidget(self.mode_label)
         top.addWidget(self.instruction, 1)
         top.addWidget(self.progress)
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setTextVisible(False)
+        header = QWidget()
+        header_layout = QVBoxLayout(header)
+        header_layout.setContentsMargins(0, 0, 0, 0)
+        header_layout.setSpacing(10)
+        header_layout.addLayout(top)
+        header_layout.addWidget(self.progress_bar)
 
         self.prompt = _rich_label()
         self.answer = _rich_label()
-
-        self.replay_button = _button("▶ Replay  (R)", lambda: self._play("normal"))
-        self.slow_button = _button("🐢 Slow  (S)", lambda: self._play("slow"))
-        self.word_button = _button("▶ Word", self._play_term)
+        self.replay_button = _button("Replay", lambda: self._play("normal"), glyph=Glyph.PLAY)
+        self.slow_button = _button("Slow", lambda: self._play("slow"))
+        self.word_button = _button("Word", self._play_term, glyph=Glyph.VOLUME)
         audio_row = QHBoxLayout()
         audio_row.addStretch(1)
         for button in (self.replay_button, self.slow_button, self.word_button):
             audio_row.addWidget(button)
         audio_row.addStretch(1)
 
-        self.show_button = _button("Show answer  (Space)", self._reveal, primary=True)
+        card = QFrame()
+        card.setObjectName("card")
+        card.setMinimumHeight(330)  # same size before and after reveal: no layout jump
+        card_layout = QVBoxLayout(card)
+        card_layout.setContentsMargins(32, 28, 32, 24)
+        card_layout.addStretch(1)
+        card_layout.addWidget(self.prompt)
+        card_layout.addWidget(self.answer)
+        card_layout.addSpacing(16)
+        card_layout.addLayout(audio_row)
+        card_layout.addStretch(1)
+
+        self.show_button = _button("Show answer", self._reveal, primary=True)
         self.missed_button = _button("←  Missed it", lambda: self._answer(False))
         self.got_button = _button("Got it  →", lambda: self._answer(True), primary=True)
         for button in (self.show_button, self.missed_button, self.got_button):
-            button.setMinimumWidth(180)
+            button.setMinimumSize(180, 40)
         actions = QHBoxLayout()
+        actions.setSpacing(12)
         actions.addStretch(1)
         for button in (self.show_button, self.missed_button, self.got_button):
             actions.addWidget(button)
         actions.addStretch(1)
+        self.legend = _rich_label(9, MUTED)
 
         layout = QVBoxLayout(page)
-        layout.addLayout(top)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.addLayout(_centered(header))
         layout.addStretch(1)
-        layout.addWidget(self.prompt)
-        layout.addSpacing(10)
-        layout.addLayout(audio_row)
-        layout.addSpacing(10)
-        layout.addWidget(self.answer)
-        layout.addStretch(1)
+        layout.addLayout(_centered(card))
+        layout.addSpacing(20)
         layout.addLayout(actions)
+        layout.addSpacing(10)
+        layout.addWidget(self.legend)
+        layout.addStretch(1)
         return page
 
     def _build_finish_page(self) -> QWidget:
         page = QWidget()
-        self.finish_title = _rich_label(26)
-        self.finish_detail = _rich_label(12)
+        icon = _rich_label()
+        icon.setText(glyph_html(Glyph.CHECK, ACCENT, 34))
+        self.finish_title = _rich_label(24)
+        self.finish_detail = _rich_label(12, MUTED)
+        done = _button("Done", self.refresh, primary=True)
+        done.setMinimumSize(160, 40)
+        hint = _rich_label(9, MUTED)
+        hint.setText(key_legend_html([("Enter", "back")]))
         layout = QVBoxLayout(page)
         layout.addStretch(1)
+        layout.addWidget(icon)
+        layout.addSpacing(8)
         layout.addWidget(self.finish_title)
+        layout.addSpacing(4)
         layout.addWidget(self.finish_detail)
-        layout.addSpacing(18)
-        layout.addWidget(_button("Back", self.refresh), 0, Qt.AlignmentFlag.AlignCenter)
+        layout.addSpacing(22)
+        layout.addWidget(done, 0, Qt.AlignmentFlag.AlignCenter)
+        layout.addSpacing(8)
+        layout.addWidget(hint)
         layout.addStretch(2)
         return page
+
+    def set_capture_hotkey(self, hotkey: str) -> None:
+        self._hotkey = hotkey
+        if self._pages.currentIndex() == 0:
+            self.refresh()
 
     # ---------- state ----------
 
@@ -205,14 +276,23 @@ class QuizView(QWidget):
         due = repo.count_due(self._conn, self._today)
         if due:
             minutes = max(1, round(due * SECONDS_PER_CARD / 60))
+            self.start_icon.setText(glyph_html(Glyph.QUIZ, ACCENT, 34))
             self.start_title.setText(f"{due} card{'s' if due != 1 else ''} due today")
-            self.start_detail.setText(f"About {minutes} min · self-graded · missed cards come back "
-                                      "at the end of the session")
+            self.start_detail.setText(f"About {minutes} min · you grade yourself · missed cards "
+                                      "come back at the end")
+            self.start_hint.setText(key_legend_html([("Enter", "start")]))
         else:
             if repo.count_scheduled(self._conn):  # an empty vault doesn't earn streak days
                 repo.mark_quiz_day_completed(self._conn, self._today)
-            self.start_title.setText("Nothing due right now 🎉")
-            self.start_detail.setText("Capture new words while you watch: Ctrl+Shift+Space")
+                self.start_title.setText("You're all caught up")
+                self.start_icon.setText(glyph_html(Glyph.CHECK, ACCENT, 34))
+            else:
+                self.start_title.setText("Your vault is empty")
+                self.start_icon.setText(glyph_html(Glyph.ADD, ACCENT, 34))
+            self.start_detail.setText("Capture new words while you watch or read.<br>"
+                                      "They show up here once they're due.")
+            self.start_hint.setText(key_legend_html([(self._hotkey, "capture a word")]))
+        self.start_button.setVisible(bool(due))
         self.start_button.setEnabled(bool(due))
         self._pages.setCurrentIndex(0)
 
@@ -231,10 +311,12 @@ class QuizView(QWidget):
         self._revealed = False
         title, instruction = MODE_INFO[card.mode]
         self.mode_label.setText(title)
-        self.instruction.setText(f"   {instruction}")
+        self.instruction.setText(instruction)
         retries = self._session.retries_waiting
-        self.progress.setText(f"{self._session.cleared} / {self._session.total_cards} done"
+        self.progress.setText(f"{self._session.cleared} of {self._session.total_cards} done"
                               + (f" · {retries} to retry" if retries else ""))
+        self.progress_bar.setMaximum(self._session.total_cards)
+        self.progress_bar.setValue(self._session.cleared)
         self.prompt.setText(prompt_html(card))
         self.prompt.setVisible(True)
         self.answer.clear()
@@ -262,6 +344,13 @@ class QuizView(QWidget):
         self.show_button.setVisible(not self._revealed)
         self.missed_button.setVisible(self._revealed)
         self.got_button.setVisible(self._revealed)
+        audio_visible = card.mode == "listen" or self._revealed
+        keys = [("←", "missed"), ("→", "got it")] if self._revealed else [("Space", "show answer")]
+        if audio_visible and has_audio:
+            keys.append(("R", "replay"))
+        if audio_visible and "slow" in card.sentence_audio:
+            keys.append(("S", "slow"))
+        self.legend.setText(key_legend_html(keys))
 
     def _answer(self, correct: bool) -> None:
         if not self._revealed or self._session is None or self._session.done:
@@ -279,10 +368,11 @@ class QuizView(QWidget):
     def _show_finish(self) -> None:
         s = self._session
         accuracy = round(100 * s.first_try_correct / s.first_try_total) if s.first_try_total else 0
-        self.finish_title.setText("Session complete ✓")
+        self.finish_title.setText("Session complete")
         self.finish_detail.setText(
             f"{s.total_cards} card{'s' if s.total_cards != 1 else ''} reviewed · "
-            f"first-try accuracy <b>{accuracy}%</b> ({s.first_try_correct}/{s.first_try_total})")
+            f"first-try accuracy <b style='color:{TEXT}'>{accuracy}%</b> "
+            f"({s.first_try_correct}/{s.first_try_total})")
         self._pages.setCurrentIndex(2)
 
     # ---------- keyboard & audio ----------

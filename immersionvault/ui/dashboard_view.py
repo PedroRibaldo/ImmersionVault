@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import sqlite3
-from datetime import date
+from datetime import date, timedelta
 
 import matplotlib
 
@@ -14,17 +14,17 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout, QWidget 
 
 from immersionvault import dashboard_service  # noqa: E402
 from immersionvault.languages import LANGUAGE_NAMES  # noqa: E402
+from immersionvault.ui.theme import (  # noqa: E402
+    BORDER, MUTED as TEXT_MUTED, PAGE_MARGINS, RAISED, SURFACE, TEXT, page_header,
+)
 
 # Dark-mode categorical slots 1-3 of the reference palette, validated against SURFACE.
 SERIES = {"captured": "#338ced", "reached": "#e76624", "mastered": "#00a888"}
 BAR_COLOR = "#338ced"
-SURFACE = "#1f2227"
-TEXT = "#e6e8eb"
-TEXT_MUTED = "#8b929c"
 GRID = "#2e333a"
 
 TILE_STYLE = f"""
-QFrame#tile {{ background: {SURFACE}; border-radius: 10px; }}
+QFrame#tile {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 12px; }}
 QLabel#tileValue {{ font-size: 22pt; font-weight: 600; color: {TEXT}; }}
 QLabel#tileCaption {{ color: {TEXT_MUTED}; font-size: 9pt; letter-spacing: 1px; }}
 QLabel#tileSub {{ color: {TEXT_MUTED}; font-size: 9pt; }}
@@ -42,7 +42,8 @@ class StatTile(QFrame):
         self.sub = QLabel("")
         self.sub.setObjectName("tileSub")
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 10, 14, 10)
+        layout.setContentsMargins(16, 12, 16, 12)
+        layout.setSpacing(2)
         layout.addWidget(cap)
         layout.addWidget(self.value)
         layout.addWidget(self.sub)
@@ -103,8 +104,9 @@ class DashboardView(QWidget):
         charts.addWidget(dist_frame, 2)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 16, 20, 16)
+        layout.setContentsMargins(*PAGE_MARGINS)
         layout.setSpacing(14)
+        layout.addWidget(page_header("Progress", "How your vocabulary is growing and sticking."))
         layout.addLayout(tiles)
         layout.addLayout(charts, 1)
 
@@ -113,7 +115,9 @@ class DashboardView(QWidget):
         by_lang = " · ".join(f"{LANGUAGE_NAMES.get(code, code)} {n}"
                              for code, n in data.words_by_language.items())
         self.tile_words.set(str(data.total_words), by_lang)
-        self.tile_due.set(str(data.due_today), "quiz done today ✓" if data.completed_today else "")
+        self.tile_due.set(str(data.due_today),
+                          "quiz done today" if data.completed_today else
+                          ("open Quiz to review" if data.due_today else "nothing waiting"))
         scheduled = sum(data.distribution.values())
         self.tile_mastered.set(str(data.mastered), f"of {scheduled} scheduled cards")
         correct, total = data.accuracy_counts
@@ -150,17 +154,20 @@ class DashboardView(QWidget):
             if len(growth.days) == 1:
                 ax.plot(growth.days, values, "o", color=color, markersize=8)
         ax.set_ylim(bottom=0, top=max(1, max(growth.captured)) * 1.15)
+        if len(growth.days) < 7:  # a few days of data: show a one-week window, not years
+            ax.set_xlim(growth.days[0] - timedelta(days=1), growth.days[0] + timedelta(days=6))
         ax.yaxis.get_major_locator().set_params(integer=True)
         locator = mdates.AutoDateLocator(minticks=3, maxticks=7)
         ax.xaxis.set_major_locator(locator)
         ax.xaxis.set_major_formatter(mdates.ConciseDateFormatter(locator, show_offset=False))
-        legend = ax.legend(loc="upper left", frameon=False, fontsize=8)
+        legend = ax.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=3, frameon=False,
+                           fontsize=8, borderaxespad=0.2)
         for text in legend.get_texts():
             text.set_color(TEXT)
         self._hover_line = ax.axvline(growth.days[0], color=TEXT_MUTED, linewidth=1, visible=False)
         self._hover = ax.annotate("", xy=(0, 0), xytext=(10, -10), textcoords="offset points",
                                   va="top", fontsize=8, color=TEXT, visible=False,
-                                  bbox={"boxstyle": "round,pad=0.5", "fc": "#2a2e35", "ec": GRID})
+                                  bbox={"boxstyle": "round,pad=0.5", "fc": RAISED, "ec": GRID})
         self._growth_ax = ax
         self.growth_canvas.draw_idle()
 
