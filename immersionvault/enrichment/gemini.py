@@ -11,6 +11,10 @@ from immersionvault.languages import NATIVE_LANGUAGE_NAME
 API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 REGISTERS = ("neutral", "formal", "informal", "slang", "vulgar")
 
+# Tried in order after the configured model when it is busy (503/429/timeout) or retired (404).
+# The "-lite-latest" alias follows Google's newest free lite model; the pinned one is a backup.
+FALLBACK_MODELS = ("gemini-flash-lite-latest", "gemini-3.5-flash-lite")
+
 RESPONSE_SCHEMA = {
     "type": "OBJECT",
     "properties": {
@@ -55,6 +59,10 @@ class NetworkError(GeminiError):
 
 class InvalidResponse(GeminiError):
     """Response could not be parsed/validated."""
+
+
+class ModelUnavailable(GeminiError):
+    """HTTP 404: the model name does not exist (or was retired) for this key."""
 
 
 @dataclass(frozen=True)
@@ -141,6 +149,8 @@ def _raise_for_status(status: int, text: str) -> None:
         raise RateLimited("Gemini rate limit reached")
     if status in (401, 403) or (status == 400 and "api_key" in text.lower().replace(" ", "_")):
         raise AuthError("The Gemini API key was rejected")
+    if status == 404:
+        raise ModelUnavailable("Gemini model not found or retired")
     if status >= 500:
         raise NetworkError(f"Gemini server error {status}")
     raise InvalidResponse(f"HTTP {status}: {text[:200]}")
@@ -188,7 +198,7 @@ def check_key(api_key: str, model: str, *, http=None, timeout: float = 10) -> No
     except requests.RequestException as exc:
         raise NetworkError(str(exc)) from exc
     if response.status_code == 404:
-        raise InvalidResponse(f"Model '{model}' not found")
+        raise ModelUnavailable(f"Model '{model}' not found")
     if response.status_code == 400:
         raise AuthError("The Gemini API key was rejected")
     _raise_for_status(response.status_code, response.text)

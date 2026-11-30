@@ -76,23 +76,87 @@ def test_audio_uses_entry_voice(conn, tmp_path):
     assert set(voices) == {"es-AR-ElenaNeural"}
 
 
-def test_rate_limit_keeps_pending(conn, tmp_path):
+def always(exc):
+    """enrich_fn that raises the same exception for every model it is called with."""
+    models = []
+
+    def fn(*args, **kwargs):
+        models.append(kwargs["model"])
+        raise exc
+    fn.models = models
+    return fn
+
+
+def test_rate_limit_on_all_models_keeps_pending_with_reason(conn, tmp_path):
     eid = repo.add_entry(conn, language="es", term="x")
-    outcome = run(conn, eid, tmp_path, enrich_fn=sequence(gemini.RateLimited("429")))
+    outcome = run(conn, eid, tmp_path, enrich_fn=always(gemini.RateLimited("429")))
     assert outcome is Outcome.RETRY_LATER
-    assert repo.get_entry(conn, eid).status == "pending"
+    e = repo.get_entry(conn, eid)
+    assert e.status == "pending"
+    assert "retry automatically" in e.error_msg
 
 
-def test_network_error_keeps_pending(conn, tmp_path):
+def test_busy_model_falls_back_to_next_model(conn, tmp_path):
+    calls = []
+
+    def flaky(*args, model, **kwargs):
+        calls.append(model)
+        if len(calls) == 1:
+            raise gemini.NetworkError("Gemini server error 503")
+        return RESULT
     eid = repo.add_entry(conn, language="es", term="x")
-    assert run(conn, eid, tmp_path, enrich_fn=sequence(gemini.NetworkError("off"))) is Outcome.RETRY_LATER
+    settings = Settings(gemini_api_key="k", gemini_model="busy-model")
+    assert run(conn, eid, tmp_path, enrich_fn=flaky, settings=settings) is Outcome.DONE
+    assert calls == ["busy-model", gemini.FALLBACK_MODELS[0]]
+    assert repo.get_entry(conn, eid).error_msg is None
+
+
+def test_all_models_tried_once_each_in_order(conn, tmp_path):
+    fn = always(gemini.NetworkError("off"))
+    eid = repo.add_entry(conn, language="es", term="x")
+    run(conn, eid, tmp_path, enrich_fn=fn, settings=Settings(gemini_api_key="k", gemini_model="mine"))
+    assert fn.models == ["mine", *gemini.FALLBACK_MODELS]
+
+
+def test_unavailable_model_falls_back(conn, tmp_path):
+    calls = []
+
+    def retired(*args, model, **kwargs):
+        calls.append(model)
+        if model == "old-model":
+            raise gemini.ModelUnavailable("404")
+        return RESULT
+    eid = repo.add_entry(conn, language="es", term="x")
+    settings = Settings(gemini_api_key="k", gemini_model="old-model")
+    assert run(conn, eid, tmp_path, enrich_fn=retired, settings=settings) is Outcome.DONE
 
 
 def test_missing_key_needs_key(conn, tmp_path):
     eid = repo.add_entry(conn, language="es", term="x")
-    outcome = run(conn, eid, tmp_path, enrich_fn=sequence(gemini.AuthError("no key")))
+    outcome = run(conn, eid, tmp_path, enrich_fn=always(gemini.AuthError("no key")))
     assert outcome is Outcome.NEEDS_KEY
-    assert repo.get_entry(conn, eid).status == "pending"
+    e = repo.get_entry(conn, eid)
+    assert e.status == "pending" and "API key" in e.error_msg
+
+
+def test_audio_is_generated_while_gemini_is_down(conn, tmp_path):
+    eid = repo.add_entry(conn, language="es", term="chévere", context_sentence="¡Qué chévere!")
+    run(conn, eid, tmp_path, enrich_fn=always(gemini.NetworkError("503")))
+    kinds = sorted((a.kind, a.speed) for a in repo.get_audio(conn, eid))
+    assert kinds == [("context", "normal"), ("context", "slow"), ("term", "normal"), ("term", "slow")]
+
+
+def test_audio_regenerated_when_gemini_picks_a_region(conn, tmp_path):
+    eid = repo.add_entry(conn, language="es", term="x")
+    run(conn, eid, tmp_path, enrich_fn=always(gemini.NetworkError("503")))  # default voice audio
+    voices = []
+
+    def spy(text, voice, speed, out_dir):
+        voices.append(voice)
+        return fake_synth(text, voice, speed, out_dir)
+    run(conn, eid, tmp_path, synth_fn=spy)  # Gemini now says region "Spain"
+    assert set(voices) == {"es-ES-ElviraNeural"}
+    assert len(repo.get_audio(conn, eid)) == 6
 
 
 def test_invalid_once_then_ok(conn, tmp_path):
@@ -114,6 +178,13 @@ def test_failed_entry_is_not_reprocessed(conn, tmp_path):
     eid = repo.add_entry(conn, language="es", term="x")
     repo.mark_failed(conn, eid, "x")
     assert run(conn, eid, tmp_path, enrich_fn=sequence()) is Outcome.FAILED
+
+
+def test_transient_note_cleared_after_success(conn, tmp_path):
+    eid = repo.add_entry(conn, language="es", term="x")
+    run(conn, eid, tmp_path, enrich_fn=always(gemini.NetworkError("503")))
+    run(conn, eid, tmp_path)
+    assert repo.get_entry(conn, eid).error_msg is None
 
 
 def test_tts_failure_keeps_text_and_retries_audio_later(conn, tmp_path):

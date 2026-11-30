@@ -128,9 +128,14 @@ def test_unknown_register_becomes_neutral_and_null_region_string_becomes_none():
     assert r.register == "neutral" and r.region is None
 
 
+def test_404_raises_model_unavailable():
+    with pytest.raises(gemini.ModelUnavailable):
+        call(FakeHttp(FakeResponse(404, text="no longer available")))
+
+
 def test_check_key_ok_and_rejected():
     gemini.check_key("k", "m", http=FakeHttp(FakeResponse(200, {})))
     with pytest.raises(gemini.AuthError):
         gemini.check_key("k", "m", http=FakeHttp(FakeResponse(400, text="bad key")))
-    with pytest.raises(gemini.InvalidResponse):
+    with pytest.raises(gemini.ModelUnavailable):
         gemini.check_key("k", "m", http=FakeHttp(FakeResponse(404, text="no model")))

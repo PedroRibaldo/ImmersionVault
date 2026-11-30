@@ -9,7 +9,7 @@ from pathlib import Path
 @dataclass(frozen=True)
 class Settings:
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-flash-latest"
+    gemini_model: str = "gemini-flash-lite-latest"
     hotkey: str = "Ctrl+Shift+Space"
     default_voice_region: str = "es-MX"
     default_voice_gender: str = "female"

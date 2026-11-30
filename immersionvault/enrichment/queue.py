@@ -38,22 +38,38 @@ def auto_tags_for(result: gemini.Enrichment) -> list[str]:
     return tags
 
 
+def candidate_models(configured: str) -> list[str]:
+    """The configured model first, then fallbacks (without duplicates)."""
+    return [configured, *(m for m in gemini.FALLBACK_MODELS if m != configured)]
+
+
 def _enrich_text(conn, entry: repo.Entry, settings: Settings, enrich_fn, today: date) -> Outcome | None:
-    """Returns an Outcome to stop with, or None when text enrichment succeeded."""
-    last_error: Exception | None = None
-    for _ in range(MAX_INVALID_ATTEMPTS):
+    """Returns an Outcome to stop with, or None when text enrichment succeeded.
+
+    Busy (503/429/timeout) or retired (404) models fall through to the next candidate.
+    An invalid response is retried on the same model; the second one marks the entry failed.
+    """
+    invalid_errors = 0
+    models = candidate_models(settings.gemini_model)
+    index = 0
+    while index < len(models):
         try:
             result = enrich_fn(
                 entry.term, entry.context_sentence,
-                api_key=settings.gemini_api_key, model=settings.gemini_model,
+                api_key=settings.gemini_api_key, model=models[index],
                 language_name=LANGUAGE_NAMES.get(entry.language, entry.language),
             )
         except gemini.AuthError:
+            repo.note_pending_reason(conn, entry.id, "Waiting for a valid Gemini API key (see Settings).")
             return Outcome.NEEDS_KEY
-        except (gemini.RateLimited, gemini.NetworkError):
-            return Outcome.RETRY_LATER
+        except (gemini.RateLimited, gemini.NetworkError, gemini.ModelUnavailable):
+            index += 1
+            continue
         except gemini.InvalidResponse as exc:
-            last_error = exc
+            invalid_errors += 1
+            if invalid_errors >= MAX_INVALID_ATTEMPTS:
+                repo.mark_failed(conn, entry.id, f"Gemini returned an invalid response: {exc}")
+                return Outcome.FAILED
             continue
         repo.apply_enrichment(
             conn, entry.id,
@@ -63,8 +79,11 @@ def _enrich_text(conn, entry: repo.Entry, settings: Settings, enrich_fn, today: 
             today=today,
         )
         return None
-    repo.mark_failed(conn, entry.id, f"Gemini returned an invalid response: {last_error}")
-    return Outcome.FAILED
+    repo.note_pending_reason(
+        conn, entry.id,
+        "Gemini is busy or unreachable right now; ImmersionVault will retry automatically.",
+    )
+    return Outcome.RETRY_LATER
 
 
 def fill_missing_audio(conn: sqlite3.Connection, entry_id: int, settings: Settings,
@@ -100,6 +119,8 @@ def process_entry(conn: sqlite3.Connection, entry_id: int, settings: Settings, a
     if entry.status == "pending":
         stop = _enrich_text(conn, entry, settings, enrich_fn, today or date.today())
         if stop is not None:
+            # Term/sentence audio comes from edge-tts and does not need Gemini.
+            fill_missing_audio(conn, entry_id, settings, audio_dir, synth_fn=synth_fn)
             return stop
     failures = fill_missing_audio(conn, entry_id, settings, audio_dir, synth_fn=synth_fn)
     return Outcome.RETRY_LATER if failures else Outcome.DONE

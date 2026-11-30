@@ -1,0 +1,200 @@
+"""Wires settings, DB, worker thread, hotkey, tray and windows together."""
+from __future__ import annotations
+
+import sys
+from dataclasses import replace
+from pathlib import Path
+
+from PySide6.QtCore import QObject, QThread, Signal, Slot
+from PySide6.QtGui import QGuiApplication
+from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QSystemTrayIcon
+
+from immersionvault import config, paths
+from immersionvault.audio import AudioPlayer
+from immersionvault.config import Settings
+from immersionvault.db import repo, schema
+from immersionvault.enrichment.worker import EnrichmentWorker
+from immersionvault.hotkey import GlobalHotkey, HotkeyError, parse_hotkey
+from immersionvault.ui.capture_window import CaptureData, CaptureWindow
+from immersionvault.ui.card_detail import CardDetailDialog
+from immersionvault.ui.library_view import LibraryView
+from immersionvault.ui.main_window import MainWindow
+from immersionvault.ui.settings_view import SettingsView
+from immersionvault.ui.theme import make_app_icon
+
+APP_NAME = "ImmersionVault"
+
+
+class AppController(QObject):
+    wake_worker = Signal()
+    settings_changed = Signal(object)
+
+    def __init__(self, app: QApplication, base_dir: Path):
+        super().__init__()
+        self._app = app
+        self._base = base_dir
+        self._settings_file = paths.settings_path(base_dir)
+        self._audio_dir = paths.audio_dir(base_dir)
+        self._audio_dir.mkdir(parents=True, exist_ok=True)
+        self._settings = config.load_settings(self._settings_file)
+        self._conn = schema.connect(paths.db_path(base_dir))
+        self._player = AudioPlayer(self)
+        self._key_warning_shown = False
+
+        self.library = LibraryView(self._conn, on_open_card=self.open_card, on_retry=self._retry_entry)
+        self.settings_view = SettingsView(self._settings, on_save=self._apply_settings)
+        self.window = MainWindow(self.library, self.settings_view)
+        self.capture = CaptureWindow(on_save=self._save_capture)
+
+        self._setup_tray()
+        self._setup_worker()
+        self._hotkey = GlobalHotkey(app)
+        self._hotkey.triggered.connect(self.open_capture)
+        try:
+            self._hotkey.register(self._settings.hotkey)
+        except (HotkeyError, ValueError) as exc:
+            self._notify(f"Capture hotkey not active: {exc}", warning=True)
+
+    # ---------- lifecycle ----------
+
+    def start(self) -> None:
+        if getattr(sys, "frozen", False) and paths.is_inside_onedrive(self._base):
+            QMessageBox.warning(
+                self.window, APP_NAME,
+                "ImmersionVault is running from a OneDrive folder.\n\n"
+                "OneDrive syncing can corrupt vocab.db. Move the app folder to "
+                "C:\\ImmersionVault and use a desktop shortcut instead.",
+            )
+        self.library.refresh()
+        if not self._settings.gemini_api_key:
+            self.window.show_page("settings")
+        self.show_main()
+
+    def show_main(self) -> None:
+        self.window.showNormal()
+        self.window.raise_()
+        self.window.activateWindow()
+
+    def quit(self) -> None:
+        self._hotkey.unregister()
+        self._thread.quit()
+        if not self._thread.wait(5000):
+            self._thread.terminate()
+            self._thread.wait(1000)
+        self.tray.hide()
+        self._app.quit()
+
+    # ---------- tray & worker ----------
+
+    def _setup_tray(self) -> None:
+        self.tray = QSystemTrayIcon(make_app_icon(), self)
+        self.tray.setToolTip(APP_NAME)
+        self._tray_menu = QMenu()
+        self._tray_menu.addAction("Open ImmersionVault").triggered.connect(self.show_main)
+        self._tray_menu.addAction("Capture…").triggered.connect(self.open_capture)
+        self._tray_menu.addSeparator()
+        self._tray_menu.addAction("Quit").triggered.connect(self.quit)
+        self.tray.setContextMenu(self._tray_menu)
+        self.tray.activated.connect(self._on_tray_activated)
+        self.tray.show()
+
+    def _on_tray_activated(self, reason: QSystemTrayIcon.ActivationReason) -> None:
+        if reason == QSystemTrayIcon.ActivationReason.Trigger:
+            self.show_main()
+
+    def _notify(self, text: str, warning: bool = False) -> None:
+        icon = (QSystemTrayIcon.MessageIcon.Warning if warning
+                else QSystemTrayIcon.MessageIcon.Information)
+        self.tray.showMessage(APP_NAME, text, icon, 4000)
+
+    def _setup_worker(self) -> None:
+        self._thread = QThread(self)
+        self._worker = EnrichmentWorker(paths.db_path(self._base), self._audio_dir, self._settings)
+        self._worker.moveToThread(self._thread)
+        self._thread.started.connect(self._worker.start)
+        self.wake_worker.connect(self._worker.wake)
+        self.settings_changed.connect(self._worker.update_settings)
+        # Bound methods of this main-thread QObject => queued connections (never lambdas here:
+        # a lambda would run on the worker thread and touch widgets from it).
+        self._worker.entry_changed.connect(self._on_entry_changed)
+        self._worker.entry_enriched.connect(self._on_entry_enriched)
+        self._worker.needs_api_key.connect(self._on_needs_key)
+        self._thread.start()
+
+    @Slot(int)
+    def _on_entry_changed(self, _entry_id: int) -> None:
+        self.library.schedule_refresh()
+
+    @Slot(int, str)
+    def _on_entry_enriched(self, _entry_id: int, term: str) -> None:
+        self._notify(f"✓ {term} saved")
+
+    @Slot()
+    def _on_needs_key(self) -> None:
+        if not self._key_warning_shown:
+            self._key_warning_shown = True
+            self._notify("Add your Gemini API key in Settings to enrich captured words.", warning=True)
+
+    # ---------- capture ----------
+
+    def open_capture(self) -> None:
+        self.capture.open(
+            QGuiApplication.clipboard().text(), self._settings.last_source,
+            self._settings.target_language, self._settings.default_voice_region,
+        )
+
+    def _save_capture(self, data: CaptureData) -> None:
+        repo.add_entry(
+            self._conn, language=self._settings.target_language, term=data.term,
+            context_sentence=data.sentence, source=data.source,
+            voice_region=data.voice_region, manual_tags=data.tags,
+        )
+        if data.source and data.source != self._settings.last_source:
+            self._store_settings(replace(self._settings, last_source=data.source))
+        self.library.refresh()
+        self.wake_worker.emit()
+
+    # ---------- library / cards ----------
+
+    def open_card(self, entry_id: int) -> None:
+        if repo.get_entry(self._conn, entry_id) is None:
+            return
+        dialog = CardDetailDialog(self._conn, entry_id, self._audio_dir, self._player,
+                                  on_changed=self._on_card_changed, parent=self.window)
+        dialog.exec()
+
+    def _on_card_changed(self, needs_worker: bool) -> None:
+        self.library.refresh()
+        if needs_worker:
+            self.wake_worker.emit()
+
+    def _retry_entry(self, entry_id: int) -> None:
+        repo.set_pending(self._conn, entry_id)
+        self.library.refresh()
+        self.wake_worker.emit()
+
+    # ---------- settings ----------
+
+    def _store_settings(self, new: Settings) -> None:
+        self._settings = new
+        config.save_settings(self._settings_file, new)
+        self.settings_changed.emit(new)
+
+    def _apply_settings(self, new: Settings) -> str | None:
+        try:
+            parse_hotkey(new.hotkey)
+        except ValueError as exc:
+            return f"Hotkey: {exc}"
+        if new.hotkey != self._settings.hotkey:
+            try:
+                self._hotkey.register(new.hotkey)
+            except HotkeyError as exc:
+                try:
+                    self._hotkey.register(self._settings.hotkey)
+                except (HotkeyError, ValueError):
+                    pass
+                return str(exc)
+        self._store_settings(new)
+        self._key_warning_shown = False
+        self.wake_worker.emit()
+        return None

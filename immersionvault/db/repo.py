@@ -149,6 +149,11 @@ def apply_enrichment(
     voice_region_if_unset: str | None, today: date,
 ) -> None:
     with conn:
+        current = conn.execute("SELECT voice_region FROM entries WHERE id = ?", (entry_id,)).fetchone()
+        if current is not None and current[0] is None and voice_region_if_unset:
+            # Audio made earlier with the default voice no longer matches the card's accent.
+            # Regenerating is cheap: files are cached by text + voice + speed.
+            conn.execute("DELETE FROM audio WHERE entry_id = ?", (entry_id,))
         conn.execute(
             "UPDATE entries SET meaning_pt = ?, grammar_notes = ?, "
             "voice_region = COALESCE(voice_region, ?), status = 'enriched', error_msg = NULL, "
@@ -177,6 +182,15 @@ def mark_failed(conn: sqlite3.Connection, entry_id: int, message: str) -> None:
         conn.execute(
             "UPDATE entries SET status = 'failed', error_msg = ?, updated_at = ? WHERE id = ?",
             (message, _now(), entry_id),
+        )
+
+
+def note_pending_reason(conn: sqlite3.Connection, entry_id: int, message: str) -> None:
+    """Explain why a pending entry is still waiting (shown in the card), without failing it."""
+    with conn:
+        conn.execute(
+            "UPDATE entries SET error_msg = ? WHERE id = ? AND status = 'pending'",
+            (message, entry_id),
         )
 
 
