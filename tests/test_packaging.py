@@ -1,4 +1,5 @@
 import ast
+import re
 import importlib.util
 from pathlib import Path
 
@@ -10,8 +11,9 @@ mvf = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mvf)
 
 
-def test_package_version():
-    assert immersionvault.__version__ == "1.0.0"
+def test_package_version_is_semver():
+    # Bumped by hand before each release tag (vX.Y.Z must match it); see CONTRIBUTING.md.
+    assert re.fullmatch(r"\d+\.\d+\.\d+", immersionvault.__version__)
 
 
 def test_version_tuple_pads_to_four_parts():

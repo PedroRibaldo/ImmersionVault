@@ -41,6 +41,18 @@ Only Latin-script languages are supported for now.
 
 Add a `NativeLanguage` to `NATIVES`, then run `tools\check_enrichment.py` with `--native <code>` for at least one target and read the report.
 
+## Releasing (maintainer)
+
+Pushes to `main` only run the tests. A release is published when a version tag is pushed:
+
+1. Make sure the tests are green on `main`.
+2. Bump `__version__` in `immersionvault/__init__.py` using [semantic versioning](https://semver.org): `1.0.1` for fixes, `1.1.0` for new features, `2.0.0` for changes that break existing data or habits.
+3. Commit and push that change.
+4. Tag the same version with a `v` prefix and push the tag: `git tag v1.1.0` then `git push origin v1.1.0`.
+5. Wait for the **release** workflow to finish in the Actions tab (about 3 minutes). It tests, builds the exe and publishes it with its `.sha256` under Releases.
+
+Never move or reuse a tag that has already been published. If a release is broken, fix it and release the next patch version.
+
 ## Reporting bugs
 
 Use the bug report template. **Never paste your `settings.json` or your API key.**
