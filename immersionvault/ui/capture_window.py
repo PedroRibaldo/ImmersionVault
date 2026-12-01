@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Callable
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QCursor, QGuiApplication, QKeySequence, QShortcut
+from PySide6.QtGui import QCursor, QGuiApplication, QKeySequence, QMouseEvent, QShortcut
 from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLineEdit, QVBoxLayout, QWidget
 
 from immersionvault.languages import region_label, regions, target_name
@@ -36,6 +36,23 @@ def _field(caption: str, widget: QWidget) -> QWidget:
     return box
 
 
+class _DragHandle(QWidget):
+    """The title strip of the frameless capture window. A left-button press hands the
+    drag to Windows (startSystemMove), so it snaps and handles DPI like a real title bar."""
+
+    def __init__(self, parent: QWidget | None = None):
+        super().__init__(parent)
+        self.setCursor(Qt.CursorShape.SizeAllCursor)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        handle = self.window().windowHandle()
+        if event.button() == Qt.MouseButton.LeftButton and handle is not None:
+            handle.startSystemMove()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+
 class CaptureWindow(QWidget):
     def __init__(self, on_save: Callable[[CaptureData], None]):
         super().__init__(
@@ -57,7 +74,9 @@ class CaptureWindow(QWidget):
         self.tags = QLineEdit(placeholderText="e.g. slang, food")
         self.accent = QComboBox()
 
-        title_row = QHBoxLayout()
+        self.drag_handle = _DragHandle()
+        title_row = QHBoxLayout(self.drag_handle)
+        title_row.setContentsMargins(20, 16, 20, 0)
         self.title = label("Capture a word", "captureTitle")
         title_row.addWidget(self.title)
         title_row.addStretch(1)
@@ -73,13 +92,18 @@ class CaptureWindow(QWidget):
         grid.addWidget(_field("Tags  (optional)", self.tags), 1, 1)
         grid.addWidget(_field("Voice accent", self.accent), 2, 0, 1, 2)
 
+        body = QVBoxLayout()
+        body.setContentsMargins(20, 0, 20, 0)
+        body.setSpacing(10)
+        body.addWidget(_field("Word or expression", self.term))
+        body.addWidget(self.error)
+        body.addLayout(grid)
+
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 16, 20, 18)
+        layout.setContentsMargins(0, 0, 0, 18)
         layout.setSpacing(10)
-        layout.addLayout(title_row)
-        layout.addWidget(_field("Word or expression", self.term))
-        layout.addWidget(self.error)
-        layout.addLayout(grid)
+        layout.addWidget(self.drag_handle)
+        layout.addLayout(body)
 
         for edit in (self.term, self.sentence, self.source, self.tags):
             edit.returnPressed.connect(self._save)
