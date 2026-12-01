@@ -95,7 +95,12 @@ DROP TABLE quiz_days;
 ALTER TABLE quiz_days_new RENAME TO quiz_days;
 """
 
-MIGRATIONS: dict[int, str] = {1: _V1, 2: _V2, 3: _V3}
+# v4: the streak counts correct reviews in the current box (3 per box to move up), not only Box 3.
+_V4 = """
+ALTER TABLE srs_state RENAME COLUMN weekly_streak TO box_streak;
+"""
+
+MIGRATIONS: dict[int, str] = {1: _V1, 2: _V2, 3: _V3, 4: _V4}
 SCHEMA_VERSION = max(MIGRATIONS)
 
 

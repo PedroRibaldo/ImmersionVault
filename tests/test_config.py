@@ -12,9 +12,16 @@ def test_missing_file_gives_defaults(tmp_path):
 
 def test_round_trip(tmp_path):
     path = tmp_path / "settings.json"
-    s = Settings(gemini_api_key="abc", last_source="Élite S1")
+    s = Settings(gemini_api_key="abc", hotkey="Ctrl+Alt+W")
     save_settings(path, s)
     assert load_settings(path) == s
+
+
+def test_legacy_last_source_is_ignored(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"hotkey": "Ctrl+Alt+W", "last_source": "Élite S1"}), encoding="utf-8")
+    s = load_settings(path)
+    assert s.hotkey == "Ctrl+Alt+W" and not hasattr(s, "last_source")
 
 
 def test_unknown_keys_ignored_and_missing_keys_defaulted(tmp_path):

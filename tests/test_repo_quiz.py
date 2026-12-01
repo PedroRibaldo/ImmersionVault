@@ -16,7 +16,7 @@ def make(conn, term, *, enrich=True):
 
 
 def test_schema_has_quiz_days(conn):
-    assert schema.SCHEMA_VERSION == 3
+    assert schema.SCHEMA_VERSION == 4
     assert conn.execute("SELECT COUNT(*) FROM quiz_days").fetchone()[0] == 0
 
 
@@ -85,3 +85,22 @@ def test_due_and_scheduled_are_per_language(conn):
     assert repo.due_entry_ids(conn, TODAY, language="it") == [it]
     assert repo.count_due(conn, TODAY, language="it") == 1
     assert repo.count_scheduled(conn, language="en") == 0
+
+
+def test_weak_and_scheduled_entry_ids(conn):
+    box1, box2 = make(conn, "b1"), make(conn, "b2")
+    recent_miss, old_miss, solid = (make(conn, t) for t in ("rm", "om", "ok"))
+    for eid in (recent_miss, old_miss, solid):
+        repo.save_srs(conn, SrsState(eid, 3, TODAY + timedelta(days=7)))
+    repo.save_srs(conn, SrsState(box2, 2, TODAY))
+    repo.add_review(conn, recent_miss, "flashcard", correct=False, first_attempt=True,
+                    reviewed_at=(TODAY - timedelta(days=2)).isoformat() + "T10:00:00")
+    repo.add_review(conn, old_miss, "flashcard", correct=False, first_attempt=True,
+                    reviewed_at=(TODAY - timedelta(days=10)).isoformat() + "T10:00:00")
+    repo.add_review(conn, solid, "flashcard", correct=False, first_attempt=False,   # retry: not weak
+                    reviewed_at=(TODAY - timedelta(days=1)).isoformat() + "T10:00:00")
+    make(conn, "pending", enrich=False)
+    since = TODAY - timedelta(days=7)
+    assert repo.weak_entry_ids(conn, since, language="es") == [box1, box2, recent_miss]
+    assert repo.scheduled_entry_ids(conn, language="es") == [box1, box2, recent_miss, old_miss, solid]
+    assert repo.weak_entry_ids(conn, since, language="it") == []

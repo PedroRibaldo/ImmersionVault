@@ -22,7 +22,7 @@ from immersionvault.ui.theme import (
     ACCENT, BORDER_STRONG, MUTED, SURFACE_2, TEXT, Glyph, glyph_html, glyph_icon, label,
 )
 
-SECONDS_PER_CARD = 12
+SECONDS_PER_CARD = 20   # Box 1-2 cards are asked twice
 CARD_MAX_WIDTH = 760
 
 MODE_INFO = {
@@ -151,6 +151,8 @@ class QuizView(QWidget):
         self.start_detail = _rich_label(11, MUTED)
         self.start_button = _button("Start quiz", self._start, primary=True)
         self.start_button.setMinimumSize(220, 40)
+        self.practice_button = _button("Practice more", self._start_practice)
+        self.practice_button.setMinimumSize(220, 36)
         self.start_hint = _rich_label(9, MUTED)
         layout = QVBoxLayout(page)
         layout.addStretch(1)
@@ -161,6 +163,8 @@ class QuizView(QWidget):
         layout.addWidget(self.start_detail)
         layout.addSpacing(22)
         layout.addWidget(self.start_button, 0, Qt.AlignmentFlag.AlignCenter)
+        layout.addSpacing(8)
+        layout.addWidget(self.practice_button, 0, Qt.AlignmentFlag.AlignCenter)
         layout.addSpacing(8)
         layout.addWidget(self.start_hint)
         layout.addStretch(2)
@@ -178,12 +182,15 @@ class QuizView(QWidget):
         top.addWidget(self.progress)
         self.progress_bar = QProgressBar()
         self.progress_bar.setTextVisible(False)
+        self.practice_label = label("PRACTICE · doesn't affect your schedule", "hint")
+        self.practice_label.setVisible(False)
         header = QWidget()
         header_layout = QVBoxLayout(header)
         header_layout.setContentsMargins(0, 0, 0, 0)
         header_layout.setSpacing(10)
         header_layout.addLayout(top)
         header_layout.addWidget(self.progress_bar)
+        header_layout.addWidget(self.practice_label)
 
         self.prompt = _rich_label()
         self.answer = _rich_label()
@@ -241,6 +248,14 @@ class QuizView(QWidget):
         self.finish_detail = _rich_label(12, MUTED)
         done = _button("Done", self.refresh, primary=True)
         done.setMinimumSize(160, 40)
+        self.finish_practice_button = _button("Practice more", self._start_practice)
+        self.finish_practice_button.setMinimumSize(160, 40)
+        buttons = QHBoxLayout()
+        buttons.setSpacing(12)
+        buttons.addStretch(1)
+        buttons.addWidget(done)
+        buttons.addWidget(self.finish_practice_button)
+        buttons.addStretch(1)
         hint = _rich_label(9, MUTED)
         hint.setText(key_legend_html([("Enter", "back")]))
         layout = QVBoxLayout(page)
@@ -251,7 +266,7 @@ class QuizView(QWidget):
         layout.addSpacing(4)
         layout.addWidget(self.finish_detail)
         layout.addSpacing(22)
-        layout.addWidget(done, 0, Qt.AlignmentFlag.AlignCenter)
+        layout.addLayout(buttons)
         layout.addSpacing(8)
         layout.addWidget(hint)
         layout.addStretch(2)
@@ -282,6 +297,7 @@ class QuizView(QWidget):
         self._session = None
         self._today = date.today()
         due = repo.count_due(self._conn, self._today, language=self._language)
+        scheduled = repo.count_scheduled(self._conn, language=self._language)
         if due:
             minutes = max(1, round(due * SECONDS_PER_CARD / 60))
             self.start_icon.setText(glyph_html(Glyph.QUIZ, ACCENT, 34))
@@ -290,7 +306,7 @@ class QuizView(QWidget):
                                       "come back at the end")
             self.start_hint.setText(key_legend_html([("Enter", "start")]))
         else:
-            if repo.count_scheduled(self._conn, language=self._language):  # an empty vault doesn't earn streak days
+            if scheduled:  # an empty vault doesn't earn streak days
                 repo.mark_quiz_day_completed(self._conn, self._today, language=self._language)
                 self.start_title.setText("You're all caught up")
                 self.start_icon.setText(glyph_html(Glyph.CHECK, ACCENT, 34))
@@ -302,18 +318,39 @@ class QuizView(QWidget):
             self.start_hint.setText(key_legend_html([(self._hotkey, "capture a word")]))
         self.start_button.setVisible(bool(due))
         self.start_button.setEnabled(bool(due))
+        self.practice_button.setVisible(bool(scheduled))
         self._pages.setCurrentIndex(0)
 
     def _start(self) -> None:
         self._today = date.today()
-        self._session = quiz_service.build_session(self._conn, self._audio_dir, self._today,
-                                                   language=self._language)
-        if self._session.done:
+        self._begin(quiz_service.build_session(self._conn, self._audio_dir, self._today,
+                                               language=self._language))
+
+    def _start_practice(self) -> None:
+        self._today = date.today()
+        self._begin(quiz_service.build_practice_session(self._conn, self._audio_dir, self._today,
+                                                        language=self._language))
+
+    def _begin(self, session: QuizSession) -> None:
+        self._session = session
+        if session.done:
             self.refresh()
             return
         self._pages.setCurrentIndex(1)
-        self._show_question()
+        self._advance()
         self.setFocus()
+
+    def _advance(self) -> None:
+        """Show the next prompt, skipping cards deleted mid-session, or finish."""
+        s = self._session
+        while not s.done and repo.get_entry(self._conn, s.current.entry_id) is None:
+            s.skip_current()
+        if not s.done:
+            self._show_question()
+            return
+        if not s.practice:
+            repo.mark_quiz_day_completed(self._conn, self._today, language=self._language)
+        self._show_finish()
 
     def _show_question(self) -> None:
         card = self._session.current
@@ -321,11 +358,13 @@ class QuizView(QWidget):
         title, instruction = MODE_INFO[card.mode]
         self.mode_label.setText(title)
         self.instruction.setText(instruction)
-        retries = self._session.retries_waiting
-        self.progress.setText(f"{self._session.cleared} of {self._session.total_cards} done"
+        s = self._session
+        retries = s.retries_waiting
+        self.progress.setText(f"{s.cleared} of {s.total_prompts} done"
                               + (f" · {retries} to retry" if retries else ""))
-        self.progress_bar.setMaximum(self._session.total_cards)
-        self.progress_bar.setValue(self._session.cleared)
+        self.progress_bar.setMaximum(s.total_prompts)
+        self.progress_bar.setValue(s.cleared)
+        self.practice_label.setVisible(s.practice)
         self.prompt.setText(prompt_html(card))
         self.prompt.setVisible(True)
         self.answer.clear()
@@ -365,23 +404,25 @@ class QuizView(QWidget):
         if not self._revealed or self._session is None or self._session.done:
             return
         result = self._session.answer(correct)
-        quiz_service.record_answer(self._conn, result, self._today)
+        if not self._session.practice:
+            quiz_service.record_answer(self._conn, result, self._today)
         self._player.stop()
-        if self._session.done:
-            repo.mark_quiz_day_completed(self._conn, self._today, language=self._language)
-            self._show_finish()
-        else:
-            self._show_question()
+        self._advance()
         self._on_progress()
 
     def _show_finish(self) -> None:
         s = self._session
         accuracy = round(100 * s.first_try_correct / s.first_try_total) if s.first_try_total else 0
-        self.finish_title.setText("Session complete")
-        self.finish_detail.setText(
-            f"{s.total_cards} card{'s' if s.total_cards != 1 else ''} reviewed · "
-            f"first-try accuracy <b style='color:{TEXT}'>{accuracy}%</b> "
-            f"({s.first_try_correct}/{s.first_try_total})")
+        self.finish_title.setText("Practice complete" if s.practice else "Session complete")
+        detail = (f"{s.total_cards} card{'s' if s.total_cards != 1 else ''} · "
+                  f"{s.total_prompts} prompt{'s' if s.total_prompts != 1 else ''} · "
+                  f"first-try accuracy <b style='color:{TEXT}'>{accuracy}%</b> "
+                  f"({s.first_try_correct}/{s.first_try_total})")
+        if s.practice:
+            detail += "<br>Practice doesn't change your schedule."
+        self.finish_detail.setText(detail)
+        self.finish_practice_button.setVisible(
+            repo.count_scheduled(self._conn, language=self._language) > 0)
         self._pages.setCurrentIndex(2)
 
     # ---------- keyboard & audio ----------

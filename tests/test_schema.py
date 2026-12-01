@@ -69,8 +69,10 @@ def make_v2_db(path):
     old.close()
 
 
-def test_fresh_database_has_v3_columns(conn):
-    assert schema.SCHEMA_VERSION == 3
+def test_fresh_database_has_current_columns(conn):
+    assert schema.SCHEMA_VERSION == 4
+    assert "box_streak" in columns(conn, "srs_state")
+    assert "weekly_streak" not in columns(conn, "srs_state")
     assert {"meaning_native", "native_language"} <= columns(conn, "entries")
     assert "meaning_pt" not in columns(conn, "entries")
     assert "translation_native" in columns(conn, "examples")
@@ -81,7 +83,7 @@ def test_v2_database_upgrades_to_v3_keeping_data(tmp_path):
     db = tmp_path / "vocab.db"
     make_v2_db(db)
     c = schema.connect(db)
-    assert c.execute("PRAGMA user_version").fetchone()[0] == 3
+    assert c.execute("PRAGMA user_version").fetchone()[0] == schema.SCHEMA_VERSION
     row = c.execute("SELECT meaning_native, native_language FROM entries").fetchone()
     assert (row[0], row[1]) == ("olá", "pt-BR")
     assert c.execute("SELECT translation_native FROM examples").fetchone()[0] == "Olá."
@@ -115,3 +117,21 @@ def test_existing_backup_is_never_overwritten(tmp_path):
     schema.connect(db).close()
     assert (tmp_path / "vocab.v2.bak.db").read_bytes() == b"keep me"
     assert (tmp_path / "vocab.v2.bak.1.db").exists()
+
+
+def test_v3_database_upgrades_to_v4_keeping_streaks(tmp_path):
+    db = tmp_path / "vocab.db"
+    old = sqlite3.connect(db)
+    old.executescript("BEGIN;" + schema.MIGRATIONS[1] + schema.MIGRATIONS[2] + schema.MIGRATIONS[3]
+                      + "PRAGMA user_version = 3;COMMIT;")
+    old.execute("INSERT INTO entries (id, language, term, status, created_at, updated_at) "
+                "VALUES (1, 'es', 'hola', 'enriched', 'x', 'x'), (2, 'es', 'adiós', 'enriched', 'x', 'x')")
+    old.execute("INSERT INTO srs_state (entry_id, box, due_date, weekly_streak) "
+                "VALUES (1, 3, '2026-12-01', 2), (2, 2, '2026-12-03', 0)")
+    old.commit()
+    old.close()
+    c = schema.connect(db)
+    assert c.execute("PRAGMA user_version").fetchone()[0] == 4
+    rows = [tuple(r) for r in c.execute("SELECT entry_id, box, box_streak FROM srs_state ORDER BY entry_id")]
+    assert rows == [(1, 3, 2), (2, 2, 0)]
+    c.close()

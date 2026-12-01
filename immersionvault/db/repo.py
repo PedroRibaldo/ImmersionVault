@@ -179,7 +179,7 @@ def apply_enrichment(
         _detach_tags(conn, entry_id, "auto")
         _attach_tags(conn, entry_id, auto_tags, "auto")
         conn.execute(
-            "INSERT OR IGNORE INTO srs_state (entry_id, box, due_date, weekly_streak) "
+            "INSERT OR IGNORE INTO srs_state (entry_id, box, due_date, box_streak) "
             "VALUES (?, 1, ?, 0)",
             (entry_id, today.isoformat()),
         )
@@ -263,7 +263,7 @@ def get_srs(conn: sqlite3.Connection, entry_id: int) -> SrsState | None:
     return SrsState(
         entry_id=row["entry_id"], box=row["box"],
         due_date=date.fromisoformat(row["due_date"]),
-        weekly_streak=row["weekly_streak"],
+        box_streak=row["box_streak"],
         last_reviewed=date.fromisoformat(row["last_reviewed"]) if row["last_reviewed"] else None,
     )
 
@@ -271,11 +271,11 @@ def get_srs(conn: sqlite3.Connection, entry_id: int) -> SrsState | None:
 def save_srs(conn: sqlite3.Connection, state: SrsState) -> None:
     with conn:
         conn.execute(
-            "INSERT INTO srs_state (entry_id, box, due_date, weekly_streak, last_reviewed) "
+            "INSERT INTO srs_state (entry_id, box, due_date, box_streak, last_reviewed) "
             "VALUES (?, ?, ?, ?, ?) ON CONFLICT(entry_id) DO UPDATE SET "
             "box = excluded.box, due_date = excluded.due_date, "
-            "weekly_streak = excluded.weekly_streak, last_reviewed = excluded.last_reviewed",
-            (state.entry_id, state.box, state.due_date.isoformat(), state.weekly_streak,
+            "box_streak = excluded.box_streak, last_reviewed = excluded.last_reviewed",
+            (state.entry_id, state.box, state.due_date.isoformat(), state.box_streak,
              state.last_reviewed.isoformat() if state.last_reviewed else None),
         )
 
@@ -325,7 +325,7 @@ def search_entries(
     box: str | None = None, tag: str | None = None, status: str | None = None,
 ) -> list[LibraryRow]:
     sql = (
-        "SELECT e.id, e.term, e.meaning_native, e.status, e.created_at, s.box, s.weekly_streak "
+        "SELECT e.id, e.term, e.meaning_native, e.status, e.created_at, s.box, s.box_streak "
         "FROM entries e LEFT JOIN srs_state s ON s.entry_id = e.id WHERE 1 = 1"
     )
     params: list[object] = []
@@ -343,10 +343,10 @@ def search_entries(
         sql += " AND e.language = ?"
         params.append(language)
     if box == "mastered":
-        sql += " AND s.box = 3 AND s.weekly_streak >= ?"
+        sql += " AND s.box = 3 AND s.box_streak >= ?"
         params.append(MASTERED_STREAK)
     elif box == "3":
-        sql += " AND s.box = 3 AND s.weekly_streak < ?"
+        sql += " AND s.box = 3 AND s.box_streak < ?"
         params.append(MASTERED_STREAK)
     elif box in ("1", "2"):
         sql += " AND s.box = ?"
@@ -365,7 +365,7 @@ def search_entries(
         LibraryRow(
             id=r["id"], term=r["term"], meaning_native=r["meaning_native"], status=r["status"],
             created_at=r["created_at"], box=r["box"],
-            mastered=r["box"] == 3 and (r["weekly_streak"] or 0) >= MASTERED_STREAK,
+            mastered=r["box"] == 3 and (r["box_streak"] or 0) >= MASTERED_STREAK,
         )
         for r in conn.execute(sql, params)
     ]
@@ -424,6 +424,27 @@ def due_entry_ids(conn: sqlite3.Connection, today: date, *, language: str) -> li
         "WHERE e.status = 'enriched' AND e.language = ? AND s.due_date <= ? "
         "ORDER BY s.due_date, e.id",
         (language, today.isoformat()),
+    )]
+
+
+def weak_entry_ids(conn: sqlite3.Connection, since: date, *, language: str) -> list[int]:
+    """Scheduled, enriched cards in Box 1 or 2, or missed on a first attempt since `since`."""
+    return [r[0] for r in conn.execute(
+        "SELECT e.id FROM entries e JOIN srs_state s ON s.entry_id = e.id "
+        "WHERE e.status = 'enriched' AND e.language = ? AND (s.box IN (1, 2) OR EXISTS ("
+        "  SELECT 1 FROM reviews r WHERE r.entry_id = e.id AND r.first_attempt = 1"
+        "  AND r.correct = 0 AND r.reviewed_at >= ?)) "
+        "ORDER BY e.id",
+        (language, since.isoformat()),
+    )]
+
+
+def scheduled_entry_ids(conn: sqlite3.Connection, *, language: str) -> list[int]:
+    """Every enriched card in `language` that is in the review schedule."""
+    return [r[0] for r in conn.execute(
+        "SELECT e.id FROM entries e JOIN srs_state s ON s.entry_id = e.id "
+        "WHERE e.status = 'enriched' AND e.language = ? ORDER BY e.id",
+        (language,),
     )]
 
 
@@ -496,9 +517,9 @@ def completed_quiz_days(conn: sqlite3.Connection, *, language: str) -> set[date]
 
 
 def srs_box_rows(conn: sqlite3.Connection, *, language: str) -> list[tuple[int, int]]:
-    """(box, weekly_streak) for every scheduled, enriched card in `language`."""
+    """(box, box_streak) for every scheduled, enriched card in `language`."""
     return [(r[0], r[1]) for r in conn.execute(
-        "SELECT s.box, s.weekly_streak FROM srs_state s JOIN entries e ON e.id = s.entry_id "
+        "SELECT s.box, s.box_streak FROM srs_state s JOIN entries e ON e.id = s.entry_id "
         "WHERE e.status = 'enriched' AND e.language = ?", (language,))]
 
 

@@ -62,12 +62,12 @@ def test_reenrichment_drops_example_audio(conn):
 def test_save_and_reset_srs(conn):
     eid = make(conn, "hola")
     later = TODAY + timedelta(days=3)
-    repo.save_srs(conn, SrsState(eid, 3, later, weekly_streak=2, last_reviewed=TODAY))
+    repo.save_srs(conn, SrsState(eid, 3, later, box_streak=2, last_reviewed=TODAY))
     s = repo.get_srs(conn, eid)
-    assert (s.box, s.due_date, s.weekly_streak, s.last_reviewed) == (3, later, 2, TODAY)
+    assert (s.box, s.due_date, s.box_streak, s.last_reviewed) == (3, later, 2, TODAY)
     repo.reset_srs(conn, eid, TODAY)
     s = repo.get_srs(conn, eid)
-    assert (s.box, s.due_date, s.weekly_streak) == (1, TODAY, 0)
+    assert (s.box, s.due_date, s.box_streak) == (1, TODAY, 0)
 
 
 # ---------- search ----------
@@ -89,8 +89,8 @@ def test_search_matches_meaning_sentence_and_examples(conn):
 
 def test_search_box_and_mastered_filters(conn):
     a, b, c = make(conn, "a"), make(conn, "b"), make(conn, "c")
-    repo.save_srs(conn, SrsState(b, 3, TODAY, weekly_streak=0))
-    repo.save_srs(conn, SrsState(c, 3, TODAY, weekly_streak=3))
+    repo.save_srs(conn, SrsState(b, 3, TODAY, box_streak=0))
+    repo.save_srs(conn, SrsState(c, 3, TODAY, box_streak=3))
     assert [r.term for r in repo.search_entries(conn, box="1")] == ["a"]
     assert [r.term for r in repo.search_entries(conn, box="3")] == ["b"]
     mastered = repo.search_entries(conn, box="mastered")

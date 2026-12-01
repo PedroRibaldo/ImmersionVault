@@ -18,7 +18,6 @@ class Settings:
     voice_prefs: dict[str, dict[str, str]] = field(default_factory=dict)
     native_language: str = "pt-BR"
     target_language: str = "es"
-    last_source: str = ""
 
     def voice_pref(self, language: str) -> tuple[str | None, str]:
         """(preferred region or None, gender) for a target language."""

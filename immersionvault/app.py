@@ -194,7 +194,7 @@ class AppController(QObject):
         language = self._settings.target_language
         region_pref, _gender = self._settings.voice_pref(language)
         self.capture.open(
-            QGuiApplication.clipboard().text(), self._settings.last_source,
+            QGuiApplication.clipboard().text(),
             language, resolve_region(language, region_pref),
         )
 
@@ -205,8 +205,6 @@ class AppController(QObject):
             context_sentence=data.sentence, source=data.source,
             voice_region=data.voice_region, manual_tags=data.tags,
         )
-        if data.source and data.source != self._settings.last_source:
-            self._store_settings(replace(self._settings, last_source=data.source))
         self.library.refresh()
         self._refresh_due()
         self.wake_worker.emit()

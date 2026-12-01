@@ -48,6 +48,7 @@ def growth_series(created: dict[int, date], answers: list[tuple[int, date, bool]
     """Replay first-attempt answers through the scheduler to rebuild history per day.
 
     created: entry_id -> capture date. answers: (entry_id, day, correct), first attempts only.
+    All of a card's answers on one day form a single review, correct only if every one was.
     (A manual "Reset to Box 1" isn't logged, so history can differ slightly after one.)
     """
     if not created:
@@ -55,7 +56,10 @@ def growth_series(created: dict[int, date], answers: list[tuple[int, date, bool]
     reached_on: dict[int, date] = {}
     mastery_events: dict[int, list[tuple[date, bool]]] = {}
     states = {eid: SrsState(eid, 1, day) for eid, day in created.items()}
-    for eid, day, correct in sorted(answers, key=lambda a: a[1]):
+    daily: dict[tuple[int, date], bool] = {}
+    for eid, day, correct in answers:
+        daily[(eid, day)] = daily.get((eid, day), True) and correct
+    for (eid, day), correct in sorted(daily.items(), key=lambda item: item[0][1]):
         if eid not in states:
             continue
         states[eid] = apply_answer(states[eid], correct, day)
@@ -81,7 +85,7 @@ def growth_series(created: dict[int, date], answers: list[tuple[int, date, bool]
 
 
 def box_distribution(rows: list[tuple[int, int]]) -> dict[str, int]:
-    """rows: (box, weekly_streak) per scheduled card -> counts per label (mastered split out)."""
+    """rows: (box, box_streak) per scheduled card -> counts per label (mastered split out)."""
     counts = dict.fromkeys(BOX_LABELS, 0)
     for box, streak in rows:
         if box == 3 and streak >= MASTERED_STREAK:

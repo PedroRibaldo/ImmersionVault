@@ -25,7 +25,7 @@ def test_empty_database(conn):
 def test_dashboard_numbers(conn):
     a, b, c = make(conn, "a"), make(conn, "b"), make(conn, "c")
     make(conn, "pending", enrich=False)
-    repo.save_srs(conn, SrsState(b, 3, TODAY + timedelta(days=7), weekly_streak=3))
+    repo.save_srs(conn, SrsState(b, 3, TODAY + timedelta(days=7), box_streak=3))
     repo.save_srs(conn, SrsState(c, 2, TODAY + timedelta(days=3)))
     repo.add_review(conn, a, "flashcard", correct=True, first_attempt=True)
     repo.add_review(conn, a, "flashcard", correct=False, first_attempt=True)

@@ -85,12 +85,12 @@ class CaptureWindow(QWidget):
             edit.returnPressed.connect(self._save)
         QShortcut(QKeySequence("Esc"), self, activated=self.hide)
 
-    def open(self, clipboard_text: str, last_source: str, language: str, default_region: str) -> None:
+    def open(self, clipboard_text: str, language: str, default_region: str) -> None:
         self.title.setText(f"Capture a word · {target_name(language)}")
         self.term.clear()
         self._clear_error()
         self.sentence.setText(clipboard_prefill(clipboard_text))
-        self.source.setText(last_source)
+        self.source.clear()
         self.tags.clear()
         self.accent.clear()
         self.accent.addItem(f"Default ({region_label(language, default_region)})", None)
