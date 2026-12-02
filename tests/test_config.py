@@ -106,3 +106,12 @@ def test_plaintext_fallback_when_dpapi_unavailable(tmp_path, monkeypatch):
     path = tmp_path / "settings.json"
     save_settings(path, Settings(gemini_api_key="k"))
     assert json.loads(path.read_text(encoding="utf-8"))["gemini_api_key"] == "k"
+
+
+def test_open_existing_key_default_and_round_trip(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text(json.dumps({"hotkey": "Ctrl+Alt+W"}), encoding="utf-8")
+    assert load_settings(path).open_existing_key == "Ctrl+O"
+    s = Settings(open_existing_key="Alt+E")
+    save_settings(path, s)
+    assert load_settings(path).open_existing_key == "Alt+E"

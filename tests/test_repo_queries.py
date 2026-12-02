@@ -131,3 +131,33 @@ def test_entries_needing_work(conn):
     failed = make(conn, "f", enrich=False)
     repo.mark_failed(conn, failed, "x")
     assert repo.entries_needing_work(conn) == [pending, no_audio]
+
+
+def _add(conn, term, language="es"):
+    return repo.add_entry(conn, language=language, native_language="pt-BR", term=term)
+
+
+def test_find_same_term_ignores_case_accents_and_spaces(conn):
+    eid = _add(conn, "Canción")
+    assert [m.id for m in repo.find_same_term(conn, "es", "  cancion ")] == [eid]
+
+
+def test_find_same_term_other_language_does_not_match(conn):
+    _add(conn, "casa", language="it")
+    assert repo.find_same_term(conn, "es", "casa") == []
+
+
+def test_find_same_term_counts_every_status_newest_first(conn):
+    first = _add(conn, "onda")
+    second = _add(conn, "Onda")
+    conn.execute("UPDATE entries SET status = 'failed' WHERE id = ?", (first,))
+    conn.execute("UPDATE entries SET created_at = '2026-11-01T10:00:00' WHERE id = ?", (first,))
+    conn.execute("UPDATE entries SET created_at = '2026-11-12T10:00:00' WHERE id = ?", (second,))
+    matches = repo.find_same_term(conn, "es", "onda")
+    assert [m.id for m in matches] == [second, first]
+    assert matches[0].created_at == "2026-11-12T10:00:00"
+
+
+def test_find_same_term_blank_returns_empty(conn):
+    _add(conn, "onda")
+    assert repo.find_same_term(conn, "es", "   ") == []

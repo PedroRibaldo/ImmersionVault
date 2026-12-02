@@ -88,3 +88,19 @@ def test_english_contractions_and_hyphens():
 
 def test_like_pattern_folds_apostrophes():
     assert like_pattern("l’acqua") == "%l'acqua%"
+
+
+from immersionvault.text_utils import term_key  # noqa: E402
+
+
+def test_term_key_folds_case_accents_apostrophes_and_spaces():
+    assert term_key("  Canción ") == "cancion"
+    assert term_key("CANCIÓN") == "cancion"
+    assert term_key("echar   de\tmenos") == "echar de menos"
+    assert term_key("l’acqua") == "l'acqua"
+
+
+def test_term_key_empty():
+    assert term_key("   ") == ""
+    assert term_key("") == ""
+    assert term_key(None) == ""

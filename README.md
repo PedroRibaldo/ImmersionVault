@@ -15,7 +15,7 @@ In the background, ImmersionVault:
 
 ## Features
 
-- **One-hotkey capture** from any app, without leaving what you're watching.
+- **One-hotkey capture** from any app, without leaving what you're watching. If you already have a card for that word (accents and capitals ignored), it tells you: press Enter to save another one anyway, or Ctrl+O to open the card you have. You can change that key in Settings.
 - **Explanations written for you** by Google Gemini (free tier), in your language.
 - **Native voices** in several accents, e.g. Mexico, Spain and Argentina for Spanish, or the US, UK and Australia for English.
 - **A daily quiz** in three styles: *Listen* (hear the sentence), *Context* (read it with the word highlighted) and *Flashcard*. You grade yourself, and missed cards come back at the end.

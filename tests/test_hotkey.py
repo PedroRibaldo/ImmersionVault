@@ -21,3 +21,32 @@ def test_case_insensitive_and_qt_names():
 def test_invalid_hotkeys(bad):
     with pytest.raises(ValueError):
         parse_hotkey(bad)
+
+
+from immersionvault.hotkey import validate_open_existing_key  # noqa: E402
+
+
+@pytest.mark.parametrize("key", ["Ctrl+O", "Alt+E", "F2", "Ctrl+Shift+O", "Shift+F12"])
+def test_open_existing_key_valid(key):
+    assert validate_open_existing_key(key, "Ctrl+Shift+Space") is None
+
+
+def test_open_existing_key_empty():
+    assert validate_open_existing_key("  ", "Ctrl+Shift+Space") == "Choose a key for 'Open existing card'."
+
+
+@pytest.mark.parametrize("key", ["Return", "Enter", "Esc", "Ctrl+Return", "Shift+Esc"])
+def test_open_existing_key_capture_window_keys(key):
+    assert validate_open_existing_key(key, "Ctrl+Shift+Space") == \
+        "That key is already used by the capture window."
+
+
+@pytest.mark.parametrize("key", ["O", "Shift+O", "Space", "F13"])
+def test_open_existing_key_needs_ctrl_alt_or_function_key(key):
+    assert validate_open_existing_key(key, "Ctrl+Shift+Space") == \
+        "Use Ctrl or Alt with a letter or number, or a function key (F1–F12)."
+
+
+def test_open_existing_key_same_as_capture_hotkey():
+    assert validate_open_existing_key("shift+ctrl+space", "Ctrl+Shift+Space") == \
+        "That is already your capture hotkey."

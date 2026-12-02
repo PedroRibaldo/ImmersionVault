@@ -15,6 +15,7 @@ class Settings:
     gemini_api_key: str = ""
     gemini_model: str = "gemini-flash-lite-latest"
     hotkey: str = "Ctrl+Shift+Space"
+    open_existing_key: str = "Ctrl+O"
     voice_prefs: dict[str, dict[str, str]] = field(default_factory=dict)
     native_language: str = "pt-BR"
     target_language: str = "es"

@@ -197,6 +197,17 @@ class LibraryView(QWidget):
             combo.blockSignals(False)
         self.refresh()
 
+    def show_search(self, text: str) -> None:
+        """Show every card matching `text`: other filters reset, list refreshed now."""
+        self.search.blockSignals(True)
+        self.search.setText(text)
+        self.search.blockSignals(False)
+        for combo in self._combos:
+            combo.blockSignals(True)
+            combo.setCurrentIndex(0)
+            combo.blockSignals(False)
+        self.refresh()
+
     def refresh(self) -> None:
         self._reload_dynamic_filters()
         rows = repo.search_entries(

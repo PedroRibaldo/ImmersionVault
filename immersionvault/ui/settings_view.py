@@ -76,6 +76,11 @@ class SettingsView(QWidget):
         form.addRow(form_label("Hotkey"), with_help(
             self.hotkey, "Click the box, then press the new key combination. "
                          "It works anywhere in Windows."))
+        self.open_existing_key = QKeySequenceEdit()
+        self.open_existing_key.setMaximumSequenceLength(1)
+        form.addRow(form_label("Open existing card"), with_help(
+            self.open_existing_key, "Works only inside the capture window, when it warns "
+                                    "about a word you already have."))
 
         # ---- voice ----
         voice_card, form = _section("Languages & voice")
@@ -162,6 +167,7 @@ class SettingsView(QWidget):
         self.api_key.setText(settings.gemini_api_key)
         self.model.setText(settings.gemini_model)
         self.hotkey.setKeySequence(QKeySequence(settings.hotkey))
+        self.open_existing_key.setKeySequence(QKeySequence(settings.open_existing_key))
         self.native.setCurrentIndex(max(self.native.findData(settings.native_language), 0))
         self.set_language(settings.target_language)
 
@@ -183,6 +189,8 @@ class SettingsView(QWidget):
             gemini_api_key=self.api_key.text().strip(),
             gemini_model=self.model.text().strip() or Settings().gemini_model,
             hotkey=self.hotkey.keySequence().toString(QKeySequence.SequenceFormat.PortableText),
+            open_existing_key=self.open_existing_key.keySequence().toString(
+                QKeySequence.SequenceFormat.PortableText),
             native_language=self.native.currentData(),
         ).with_voice_pref(self._language, self.region.currentData(),
                           self.gender.currentData())

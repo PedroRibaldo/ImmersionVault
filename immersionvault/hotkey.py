@@ -50,6 +50,30 @@ def parse_hotkey(text: str) -> tuple[int, int]:
     raise ValueError(f"Unsupported key: {key}")
 
 
+_KEY_ALIASES = {"control": "ctrl", "meta": "win", "escape": "esc", "return": "enter"}
+
+
+def _combo(text: str) -> tuple[frozenset[str], str]:
+    parts = [_KEY_ALIASES.get(p, p) for p in (q.strip().lower() for q in text.split("+"))]
+    return frozenset(parts[:-1]), parts[-1]
+
+
+def validate_open_existing_key(key: str, capture_hotkey: str) -> str | None:
+    """Error message for the capture window's 'Open existing' key, or None if it is usable."""
+    key = key.strip()
+    if not key:
+        return "Choose a key for 'Open existing card'."
+    modifiers, base = _combo(key)
+    if base in ("enter", "esc"):  # aliases already map Return/Escape onto these
+        return "That key is already used by the capture window."
+    is_function_key = base.startswith("f") and base[1:].isdigit() and 1 <= int(base[1:]) <= 12
+    if not modifiers & {"ctrl", "alt"} and not is_function_key:
+        return "Use Ctrl or Alt with a letter or number, or a function key (F1–F12)."
+    if capture_hotkey.strip() and _combo(key) == _combo(capture_hotkey):
+        return "That is already your capture hotkey."
+    return None
+
+
 class _HotkeyFilter(QAbstractNativeEventFilter):
     def __init__(self, callback):
         super().__init__()

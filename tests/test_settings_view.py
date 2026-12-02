@@ -20,3 +20,15 @@ def test_native_choice_and_voice_saved_per_language(app):
     new = saved[-1]
     assert new.native_language == "de"
     assert new.voice_pref("en") == ("en-AU", "male")
+
+
+from PySide6.QtGui import QKeySequence  # noqa: E402
+
+
+def test_open_existing_key_loaded_and_saved(app):
+    saved = []
+    view = SettingsView(Settings(), on_save=lambda new: saved.append(new) or None)
+    assert view.open_existing_key.keySequence().toString() == "Ctrl+O"
+    view.open_existing_key.setKeySequence(QKeySequence("Alt+E"))
+    view._save()
+    assert saved[-1].open_existing_key == "Alt+E"

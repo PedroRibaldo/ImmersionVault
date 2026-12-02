@@ -7,7 +7,7 @@ from datetime import date, datetime
 from typing import Iterable, Sequence
 
 from immersionvault.srs.scheduler import MASTERED_STREAK, SrsState, new_state
-from immersionvault.text_utils import like_pattern
+from immersionvault.text_utils import like_pattern, term_key
 
 EDITABLE_FIELDS = frozenset(
     {"term", "context_sentence", "source", "meaning_native", "grammar_notes", "voice_region"}
@@ -65,6 +65,12 @@ class LibraryRow:
     created_at: str
     box: int | None
     mastered: bool
+
+
+@dataclass(frozen=True)
+class TermMatch:
+    id: int
+    created_at: str
 
 
 @dataclass(frozen=True)
@@ -128,6 +134,19 @@ def add_entry(
         entry_id = cur.lastrowid
         _attach_tags(conn, entry_id, manual_tags, "manual")
     return entry_id
+
+
+def find_same_term(conn: sqlite3.Connection, language: str, term: str) -> list[TermMatch]:
+    """Entries in `language` whose term matches ignoring case, accents and extra spaces. Newest first."""
+    key = term_key(term)
+    if not key:
+        return []
+    rows = conn.execute(
+        "SELECT id, created_at FROM entries WHERE language = ? AND term_key(term) = ? "
+        "ORDER BY created_at DESC, id DESC",
+        (language, key),
+    ).fetchall()
+    return [TermMatch(r["id"], r["created_at"]) for r in rows]
 
 
 def get_entry(conn: sqlite3.Connection, entry_id: int) -> Entry | None:

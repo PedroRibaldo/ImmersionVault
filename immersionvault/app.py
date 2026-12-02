@@ -17,7 +17,7 @@ from immersionvault.audio import AudioPlayer
 from immersionvault.config import Settings
 from immersionvault.db import repo, schema
 from immersionvault.enrichment.worker import EnrichmentWorker
-from immersionvault.hotkey import GlobalHotkey, HotkeyError, parse_hotkey
+from immersionvault.hotkey import GlobalHotkey, HotkeyError, parse_hotkey, validate_open_existing_key
 from immersionvault.languages import resolve_region, target_name, valid_pair
 from immersionvault.ui.capture_window import CaptureData, CaptureWindow
 from immersionvault.ui.dashboard_view import DashboardView
@@ -69,7 +69,12 @@ class AppController(QObject):
         self.window.page_changed.connect(self._on_page_changed)
         self.window.set_language(self._settings.target_language)
         self.window.language_changed.connect(self._on_language_changed)
-        self.capture = CaptureWindow(on_save=self._save_capture)
+        self._capture_language = self._settings.target_language
+        self.capture = CaptureWindow(
+            on_save=self._save_capture, find_duplicates=self._find_duplicates,
+            on_open_existing=self._open_existing,
+            open_existing_key=self._settings.open_existing_key,
+        )
         self._show_hotkey_hints()
 
         self._setup_tray()
@@ -192,6 +197,7 @@ class AppController(QObject):
 
     def open_capture(self) -> None:
         language = self._settings.target_language
+        self._capture_language = language
         region_pref, _gender = self._settings.voice_pref(language)
         self.capture.open(
             QGuiApplication.clipboard().text(),
@@ -208,6 +214,19 @@ class AppController(QObject):
         self.library.refresh()
         self._refresh_due()
         self.wake_worker.emit()
+
+    def _find_duplicates(self, term: str) -> list[repo.TermMatch]:
+        return repo.find_same_term(self._conn, self._capture_language, term)
+
+    def _open_existing(self, term: str) -> None:
+        matches = self._find_duplicates(term)  # a card may have been deleted meanwhile
+        if len(matches) == 1:
+            self.show_main()
+            self.open_card(matches[0].id)
+            return
+        self.window.show_page("library")
+        self.library.show_search(term)
+        self.show_main()
 
     # ---------- library / cards ----------
 
@@ -328,6 +347,9 @@ class AppController(QObject):
             parse_hotkey(new.hotkey)
         except ValueError as exc:
             return f"Hotkey: {exc}"
+        key_error = validate_open_existing_key(new.open_existing_key, new.hotkey)
+        if key_error:
+            return f"Open existing card: {key_error}"
         if new.hotkey != self._settings.hotkey:
             try:
                 self._hotkey.register(new.hotkey)
@@ -338,6 +360,7 @@ class AppController(QObject):
                     pass
                 return str(exc)
         self._store_settings(new)
+        self.capture.set_open_existing_key(new.open_existing_key)
         self._key_warning_shown = False
         self.wake_worker.emit()
         return None

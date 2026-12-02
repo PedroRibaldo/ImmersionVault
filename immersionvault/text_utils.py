@@ -18,6 +18,11 @@ def unaccent(s: str | None) -> str | None:
     return stripped.casefold()
 
 
+def term_key(text: str | None) -> str:
+    """Comparison key for 'same term': collapse whitespace, then unaccent (accents, case, apostrophes)."""
+    return unaccent(" ".join((text or "").split())) or ""
+
+
 def clipboard_prefill(text: str | None) -> str:
     """Text to pre-fill the capture 'Sentence' field with, or '' if unsuitable."""
     if not text:

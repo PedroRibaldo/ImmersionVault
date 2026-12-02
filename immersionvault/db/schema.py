@@ -4,7 +4,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from immersionvault.text_utils import unaccent
+from immersionvault.text_utils import term_key, unaccent
 
 _V1 = """
 CREATE TABLE entries (
@@ -110,6 +110,7 @@ def connect(path: Path | str) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA journal_mode = WAL")
     conn.create_function("unaccent", 1, unaccent, deterministic=True)
+    conn.create_function("term_key", 1, term_key, deterministic=True)
     if str(path) != ":memory:":
         backup_before_migrate(conn, Path(path))
     migrate(conn)
